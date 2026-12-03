@@ -1,0 +1,46 @@
+# yaml-language-server: $schema=https://flowexec.io/schemas/flowfile_schema.json
+
+visibility: public
+tags: [disk, cleanup, maintenance]
+description: Disk usage kept in check - reclaim rebuildable caches and warn before the disk fills
+
+executables:
+  - verb: clean
+    name: disk
+    description: |
+      Reclaim rebuildable space: the Go build cache, old Homebrew versions and downloads, unused uv
+      cache entries, Docker images unused by any container and older than two weeks, free blocks
+      in Colima's VM disk, and merged worktrees (via `clean worktrees`). Never touches Docker
+      volumes or unmerged work.
+
+      Dry run unless `--apply=true`.
+    exec:
+      args:
+        - flag: apply
+          envKey: APPLY
+          default: "false"
+      cmd: ./disk.sh clean
+
+  - verb: check
+    name: disk
+    description: Print free space on the home volume, with a macOS notification when it is under the threshold
+    exec:
+      args:
+        - flag: min-free-pct
+          envKey: MIN_FREE_PCT
+          type: int
+          default: "15"
+      cmd: ./disk.sh check
+
+  - verb: setup
+    name: disk
+    description: |
+      Install launchd agents for the hourly `check disk` and a Monday 10:00 `clean disk --apply=true`.
+      Re-run after moving this checkout; agents call the script by absolute path. macOS only.
+    exec:
+      args:
+        - flag: min-free-pct
+          envKey: MIN_FREE_PCT
+          type: int
+          default: "15"
+      cmd: ./disk.sh setup
