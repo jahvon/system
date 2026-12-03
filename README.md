@@ -60,6 +60,11 @@ flow new worktree <name> -- --branch=feat/x    # run inside a repo; lands in .cl
 flow update worktrees -- --apply=true          # sync .claude/settings.local.json both ways
 flow clean worktrees -- --apply=true           # remove merged worktrees and stale Claude project dirs
 
+# Disk (dry run unless --apply=true; setup installs an hourly low-space alert and a Monday 10:00 clean)
+flow clean disk -- --apply=true     # Go/Homebrew/uv caches, old Docker images, Colima disk trim, merged worktrees
+flow check disk                     # free space; notifies under 15%
+flow setup disk                     # macOS launchd agents for both
+
 # Go
 flow build go:module                # also test/lint go:module; run from the module directory
 flow install go:tools               # mockgen, dlv

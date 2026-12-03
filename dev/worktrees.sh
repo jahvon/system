@@ -206,10 +206,16 @@ cmd_clean() {
       fi
       log "$name: remove ${wt##*/} [$branch, $merged]"
       fold_settings "$wt/$LOCAL_SETTINGS" "$repo/$LOCAL_SETTINGS" "$name main checkout"
-      act "git worktree remove ${wt/#$HOME/~} && git branch -D $branch"
-      if ! dry; then
-        git -C "$repo" worktree remove "$wt"
-        git -C "$repo" branch -D "$branch" > /dev/null
+      # Repos that ship their own teardown (incore's evicts cached venvs, checks held credentials) own removal.
+      if [ -x "$repo/dev/scripts/worktree.sh" ]; then
+        act "dev/scripts/worktree.sh teardown $branch --delete-branch"
+        dry || (cd "$repo" && dev/scripts/worktree.sh teardown "$branch" --delete-branch) >&2
+      else
+        act "git worktree remove ${wt/#$HOME/~} && git branch -D $branch"
+        if ! dry; then
+          git -C "$repo" worktree remove "$wt"
+          git -C "$repo" branch -D "$branch" > /dev/null
+        fi
       fi
       removed=$((removed + 1))
     done < <(linked_worktrees "$repo")
