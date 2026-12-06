@@ -22,6 +22,9 @@ silently drifts from the repo.
 | Regenerate flow/mochi completions | `flow install packages:completions` |
 | Homebrew packages (`tools/packages/Brewfile`) | `flow install packages:homebrew` |
 | Container runtime (Colima + docker CLI) | `flow setup containers:colima` |
+| Images for Mochi's container profiles (go, node, terraform, aws, dev) | `flow build containers:images` (also run by `update system`) |
+| Save the container profiles in Mochi (on the Mac; the desktop app syncs them to servers) | `flow apply containers:profiles` |
+| Check every profile runs on this machine | `flow check containers:profiles` |
 | iTerm profiles and colors | `flow install preferences:iterm` |
 | Claude Code + agent-framework | `flow install claude:setup` |
 | Rust (opt-in per machine) | `flow install rust` |
@@ -51,6 +54,10 @@ For remote machines, SSH, Tailscale, and network state, use the `servers` skill.
   the non-interactive ones flow executables run in) and `.zprofile` (after macOS
   `path_helper`). Language runtimes come from mise shims, not Homebrew, nvm, or Volta.
 - **Packages:** `tools/packages/Brewfile`, plus `ubuntu-install-core.sh` for servers.
+- **Container profiles:** tool versions are the dotfiles `mise.toml` plus `tools/containers/images/mise.toml`;
+  images are `tools/containers/images/Dockerfile` (one stage per profile), listed in `images.compose.yaml`;
+  profiles are `tools/containers/profiles.sh`. Mochi syncs profiles but not images, so every machine
+  builds its own. Profile volumes must be `~/`, absolute, or `./` paths; Mochi rejects named volumes.
 - **iTerm:** `tools/preferences/iterm/profiles.json`, which holds Dynamic Profiles. Paths in it are
   written as `${HOME}` and filled in at install. When editing it:
   - Profiles must be self-contained. Don't set a parent profile: deleting that parent breaks
