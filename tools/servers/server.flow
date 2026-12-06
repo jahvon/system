@@ -65,7 +65,7 @@ executables:
   - verb: update
     name: flow
     description: |
-      Install this machine's flow version on a server, verifying the release checksum:
+      Install this machine's flow version on a server in ~/.local/bin, verifying the release checksum:
       `flow update server:flow devbox`. Changes the server. Safe to re-run.
     exec:
       dir: //tools/servers

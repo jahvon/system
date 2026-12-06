@@ -11,8 +11,6 @@ executables:
       Update this machine: pull the system repo, upgrade packages, re-apply dotfiles, upgrade mise
       tools, update the flow and Mochi CLIs, and regenerate completions. Works on macOS and Ubuntu. Also updates
       the Claude Code setup (agent-framework) on machines where it is installed.
-
-      The flow CLI update uses sudo to replace /usr/local/bin/flow, so expect a password prompt.
     serial:
       failFast: true
       execs:
