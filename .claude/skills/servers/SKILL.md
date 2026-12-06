@@ -21,6 +21,7 @@ Outside the system repo, qualify refs as `system/…` (`flow show system/server:
 | Pull the latest repos and workspaces | `flow update server:repos devbox`; see the `fresh-repos` skill |
 | Match a server's flow to this machine's | `flow update server:flow devbox` |
 | Update Mochi on a server to the latest release | `flow update server:mochi devbox` |
+| Install the Mochi CLI on a server (no desktop app or license) | `flow install server:mochi workbox` |
 | Open the Ubuntu desktop | `flow open devbox:desktop` |
 | Persistent Claude on a server | `flow start devbox:claude`, `flow show devbox:claude`, `flow connect devbox:claude`; `install`/`stop server:claude <server>` |
 | Compare registry with reality | `flow check network:drift` |
@@ -53,7 +54,7 @@ opening a window. Hand it to the user:
 - Never put a password in a `sudo` command's arguments, because sudo logs full command lines. Pass it over stdin to `sudo sh -c 'IFS= read -r p; ...'`, as `bin/desktop-setup.sh` does for `grdctl`.
 - Through Mochi's MCP `execute`, pass args as on a command line: shell-style quotes group words
   (`devbox 'uname -a'`). Confirm a failed run's output with `get_execution_logs` and `tail`.
-- The Mac's Mochi desktop app watches devbox as a remote machine: its runs and agent sessions
+- Mochi 0.3 is on devbox and workbox. The Mac's Mochi desktop app watches devbox as a remote machine: its runs and agent sessions
   appear on the Mac's **Runs** and **Sessions** pages. It also pushes workspace trust and
   container profiles to devbox (Settings → Synced settings). After the first push, which the user
   confirms, later changes go out automatically. Licenses, AI keys and the remote list stay per

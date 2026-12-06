@@ -88,6 +88,19 @@ executables:
           required: true
       cmd: ./bin/mochi-upgrade.sh "$SERVER"
 
+  - verb: install
+    name: mochi
+    description: |
+      Install the Mochi CLI on a server, without the desktop app or a license, so the Mac's desktop app
+      can watch it: `flow install server:mochi workbox`. Does nothing if Mochi is already there. Changes the server.
+    exec:
+      dir: //tools/servers
+      args:
+        - pos: 1
+          envKey: SERVER
+          required: true
+      cmd: ./bin/mochi-install.sh "$SERVER"
+
   - verb: show
     name: workspaces
     tags: [read-only]
