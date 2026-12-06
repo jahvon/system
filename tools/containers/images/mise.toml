@@ -1,0 +1,7 @@
+# Versions for tools the images need beyond the global dotfiles mise.toml (node, go, ruby come from there).
+[tools]
+terraform = "1"
+aws-cli = "2"
+kubectl = "1.37"
+helm = "4"
+yq = "4"
