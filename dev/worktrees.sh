@@ -5,10 +5,10 @@
 #
 #   worktrees.sh list
 #   worktrees.sh clean        # dry run unless APPLY=true
-#   worktrees.sh new NAME     # from inside a repo; BRANCH defaults to NAME
+#   worktrees.sh new BRANCH   # from inside a repo, via mochi worktree add
 #   worktrees.sh update       # sync local Claude settings between checkouts and their worktrees
 #
-# Env: WORKTREE_ROOTS (colon-separated roots), CLAUDE_CONFIG_DIR (default ~/.claude), REPO (substring filter), APPLY, BRANCH
+# Env: WORKTREE_ROOTS (colon-separated roots), CLAUDE_CONFIG_DIR (default ~/.claude), REPO (substring filter), APPLY
 set -euo pipefail
 
 WORKTREE_ROOTS="${WORKTREE_ROOTS:-$HOME/workspaces:$HOME/dev}"
@@ -245,19 +245,23 @@ cmd_clean() {
   log "$removed worktree(s) to remove, $kept kept, $stale stale Claude project(s)$(dry && echo ' (dry run)')"
 }
 
+MOCHI="$(command -v mochi || echo "$HOME/.mochi/bin/mochi")"
+
+# Mochi creates the worktree (and registers it as a workspace); this adds the untracked state it doesn't copy.
 cmd_new() {
-  local name="${1:?usage: new NAME}" branch="${BRANCH:-}" repo common base wt
+  local branch="${1:?usage: new BRANCH}" repo common base wt
+  [ -x "$MOCHI" ] || die "mochi is required"
   common="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || die "run from inside a git repo"
   repo="${common%/.git}"
-  branch="${branch:-$name}"
-  wt="$repo/.claude/worktrees/$name"
-  [ -e "$wt" ] && die "$wt already exists"
   grep -qxF '.claude/worktrees/' "$repo/.git/info/exclude" 2>/dev/null || echo '.claude/worktrees/' >> "$repo/.git/info/exclude"
   git -C "$repo" fetch -q origin
   base="$(default_ref "$repo")"
   [ -n "$base" ] || die "no origin default branch found"
-  git -C "$repo" worktree add -q -b "$branch" "$wt" "$base"
-  APPLY=true fold_settings "$repo/$LOCAL_SETTINGS" "$wt/$LOCAL_SETTINGS" "$name"
+  wt="$(cd "$repo" && "$MOCHI" worktree add "$branch" --base "$base" --dir .claude/worktrees -o json | jq -r '.result.data.path')"
+  [ -d "$wt" ] || die "mochi worktree add did not create a worktree"
+  # A branch tracking the default branch lets a bare `git push` land on it.
+  git -C "$wt" branch --unset-upstream 2>/dev/null || true
+  APPLY=true fold_settings "$repo/$LOCAL_SETTINGS" "$wt/$LOCAL_SETTINGS" "${wt##*/}"
   APPLY=true copy_local_files "$repo" "$wt"
   log "created $wt on $branch from $base"
   printf '%s\n' "$wt"
@@ -285,5 +289,5 @@ case "${1:-}" in
   clean) cmd_clean ;;
   new) shift; cmd_new "$@" ;;
   update) cmd_update ;;
-  *) die "usage: worktrees.sh list|clean|new NAME|update" ;;
+  *) die "usage: worktrees.sh list|clean|new BRANCH|update" ;;
 esac

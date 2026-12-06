@@ -7,3 +7,5 @@ tags:
   - development
   - productivity
   - tools
+# Where Claude Code keeps worktrees, so `mochi worktree add` and Claude sessions share one location
+worktreeDir: .claude/worktrees

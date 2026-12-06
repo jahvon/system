@@ -75,6 +75,19 @@ executables:
           required: true
       cmd: ./bin/flow-upgrade.sh "$SERVER"
 
+  - verb: update
+    name: mochi
+    description: |
+      Update Mochi on a server to the latest release with `mochi cli update`, which verifies the checksum:
+      `flow update server:mochi devbox`. Fails with exit 3 if Mochi isn't installed there. Changes the server.
+    exec:
+      dir: //tools/servers
+      args:
+        - pos: 1
+          envKey: SERVER
+          required: true
+      cmd: ./bin/mochi-upgrade.sh "$SERVER"
+
   - verb: show
     name: workspaces
     tags: [read-only]
