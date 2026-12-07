@@ -28,3 +28,69 @@ executables:
           envKey: COLIMA_DISK
           type: int
           default: "60"
+
+  - verb: build
+    name: images
+    description: |
+      Build the system/* images behind Mochi's container profiles (go, node, terraform, aws, dev) from
+      images/Dockerfile. Tool versions come from the dotfiles mise.toml and images/mise.toml. Builds natively
+      on each machine, so run it wherever the profiles are used. Pass image names to build only those.
+    exec:
+      dir: //tools/containers/images
+      args:
+        - pos: 1
+          envKey: IMAGES
+          default: ""
+      cmd: |
+        set -e
+        if ! docker info > /dev/null 2>&1; then
+          echo "No container engine is running; start Colima (flow setup containers:colima) and retry"
+          exit 1
+        fi
+        # Bind-mount folders for the profiles; missing ones would be created root-owned on Linux.
+        mkdir -p ~/.aws ~/.cache/mochi-containers/go-cache ~/.cache/mochi-containers/go-mod \
+          ~/.cache/mochi-containers/node-cache ~/.cache/mochi-containers/terraform-cache ~/.cache/mochi-containers/dev-cache/terraform
+        # shellcheck disable=SC2086
+        docker compose -f images.compose.yaml build $IMAGES
+        docker image ls 'system/*'
+
+  - verb: apply
+    name: profiles
+    description: |
+      Save Mochi's container profiles (go, node, terraform, aws, dev) for the system/* images. Run on the Mac:
+      the Mochi desktop app syncs profiles to remote machines, which need the images built too.
+    exec:
+      dir: //tools/containers
+      file: profiles.sh
+
+  - verb: show
+    name: tools
+    tags: [read-only]
+    description: Print the version of each development tool found on PATH. Used to check container profiles.
+    exec:
+      cmd: |
+        for t in go node pnpm ruby terraform aws kubectl helm yq mockgen; do
+          command -v "$t" > /dev/null 2>&1 || continue
+          case "$t" in
+            go) v=$(go version 2>&1) ;;
+            helm) v=$(helm version --short 2>&1) ;;
+            terraform | kubectl) v=$("$t" version $([ "$t" = kubectl ] && echo --client) 2>&1 | head -1) ;;
+            *) v=$("$t" --version 2>&1 | head -1) ;;
+          esac
+          printf '%-10s %s\n' "$t" "$v"
+        done
+
+  - verb: check
+    name: profiles
+    tags: [read-only]
+    description: Run `show containers:tools` inside each container profile to confirm its image is built and works here.
+    exec:
+      dir: //tools/containers
+      cmd: |
+        mochi=$(command -v mochi || echo "$HOME/.mochi/bin/mochi")
+        failed=""
+        for p in go node terraform aws dev; do
+          echo "== $p"
+          "$mochi" show containers:tools --container "$p" || failed="$failed $p"
+        done
+        [ -z "$failed" ] || { echo "failed:$failed"; exit 1; }

@@ -9,10 +9,8 @@ executables:
     name: system
     description: |
       Update this machine: pull the system repo, upgrade packages, re-apply dotfiles, upgrade mise
-      tools, update the flow CLI, and regenerate completions. Works on macOS and Ubuntu. Also updates
+      tools, update the flow and Mochi CLIs, rebuild the container-profile images, and regenerate completions. Works on macOS and Ubuntu. Also updates
       the Claude Code setup (agent-framework) on machines where it is installed.
-
-      The flow CLI update uses sudo to replace /usr/local/bin/flow, so expect a password prompt.
     serial:
       failFast: true
       execs:
@@ -29,6 +27,18 @@ executables:
           if: os == "darwin"
         - cmd: mise upgrade --yes
         - ref: update flow:cli
+        - cmd: |
+            if [ -x "$HOME/.mochi/bin/mochi" ]; then
+              "$HOME/.mochi/bin/mochi" cli update
+            else
+              echo "Mochi is not installed here; skipping"
+            fi
+        - cmd: |
+            if docker info > /dev/null 2>&1; then
+              flow build containers:images
+            else
+              echo "No container engine is running; skipping the container-profile images"
+            fi
         - cmd: |
             if AF=$(flow workspace get agent-framework -o json 2>/dev/null | jq -r .path) && [ -d "$AF" ]; then
               cd "$AF" && flow update agent:global

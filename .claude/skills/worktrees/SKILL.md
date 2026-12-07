@@ -1,23 +1,34 @@
 ---
 name: worktrees
-description: Create, list, sync, and clean up git worktrees across Jahvon's repos with the `system` flow executables, keeping Claude Code's per-project state (local settings, memories, project folders) in step. Use when starting parallel work in a new worktree, when finishing or merging worktree work, when the user asks to clean up, prune, or list worktrees or branches, when permissions granted in a worktree should carry over, or when ~/.claude/projects is cluttered with old worktree folders.
-allowed-tools: mcp__flow__execute, mcp__flow__get_executable, Bash(flow:*), Bash(git worktree list:*), Read
+description: Create, list, sync, and clean up git worktrees across Jahvon's repos with Mochi's built-in `worktree` commands and the `system` flow executables, keeping Claude Code's per-project state (local settings, memories, project folders) in step. Use when starting parallel work in a new worktree, when finishing or merging worktree work, when the user asks to clean up, prune, or list worktrees or branches, when permissions granted in a worktree should carry over, or when ~/.claude/projects is cluttered with old worktree folders.
+allowed-tools: mcp__mochi__execute, mcp__mochi__get_executable, mcp__flow__execute, mcp__flow__get_executable, Bash(mochi worktree list:*), Bash(flow:*), Bash(git worktree list:*), Read
 ---
 
 # Worktrees
 
-Four executables in the `system` workspace handle worktrees across every repo under
-`~/workspaces` and `~/dev` (override with `WORKTREE_ROOTS=dir1:dir2`). Outside the system repo,
-qualify them as `system/…` (`flow clean system/worktrees`).
+Mochi (0.3+) handles the git side of worktrees in one repo: `mochi worktree add|list|remove|prune`.
+It registers each worktree as a workspace that inherits the main checkout's trust, and the desktop
+app shows them on the workspace's **Worktrees** tab. Mochi doesn't handle Claude Code's untracked
+state, so the `system` executables wrap it and sweep across every repo under `~/workspaces` and
+`~/dev` (override with `WORKTREE_ROOTS=dir1:dir2`). Outside the system repo, qualify them as
+`system/…` (`flow clean system/worktrees`).
 
 | Goal | Run |
 |------|-----|
-| See every worktree, its branch, age, and merged state | `flow list worktrees` |
-| Start parallel work in the current repo | `flow new worktree NAME -- --branch=feat/x` |
+| Start parallel work in the current repo | `flow new worktree feat/x` (runs `mochi worktree add`, then seeds Claude state) |
+| Worktrees of the current repo: changes, ahead/behind, merged | `mochi worktree list --no-size` |
+| Every worktree in every repo, with age and merged state | `flow list worktrees` |
 | Carry Claude permissions between a checkout and its worktrees | `flow update worktrees -- --apply=true` |
 | Remove finished worktrees and old Claude project folders | `flow clean worktrees`, then `-- --apply=true` |
+| Drop records of worktree folders deleted by hand | `mochi worktree prune` |
 
-All of them take `-- --repo=<substring>` to limit them to matching repos.
+The `flow … worktrees` executables take `-- --repo=<substring>` to limit them to matching repos.
+
+Don't create worktrees with bare `mochi worktree add`: it skips the local settings and env files,
+and with `--base origin/main` the branch tracks main, so a bare `git push` would land there. Don't
+remove them with `mochi worktree remove` or `mochi worktree prune --merged` either: those don't
+check whether a Claude session is still in the worktree, and they drop its settings and memories.
+Use `flow clean worktrees`.
 
 ## How they keep Claude state consistent
 
@@ -47,7 +58,7 @@ All of them take `-- --repo=<substring>` to limit them to matching repos.
 
 Merged means the branch is in `origin`'s default branch, or `gh` reports a merged PR for it
 (this catches squash merges). If the user wants a kept worktree gone anyway, they decide. Use
-`git worktree remove` yourself only when asked, and never with `--force` on uncommitted work.
+`mochi worktree remove` yourself only when asked, and never with `--force` on uncommitted work.
 
 ## After finishing work in a worktree
 

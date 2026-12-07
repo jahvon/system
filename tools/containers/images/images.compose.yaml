@@ -1,0 +1,25 @@
+# Build manifest for the Mochi container-profile images; not services to run.
+# Named images.compose.yaml so Mochi's discovery doesn't turn each image into a "start service" task.
+name: system-images
+
+x-build: &build
+  context: .
+  additional_contexts:
+    dotfiles: ../../dotfiles/templates
+
+services:
+  go:
+    image: system/go:latest
+    build: { <<: *build, target: go }
+  node:
+    image: system/node:latest
+    build: { <<: *build, target: node }
+  terraform:
+    image: system/terraform:latest
+    build: { <<: *build, target: terraform }
+  aws:
+    image: system/aws:latest
+    build: { <<: *build, target: aws }
+  dev:
+    image: system/dev:latest
+    build: { <<: *build, target: dev }

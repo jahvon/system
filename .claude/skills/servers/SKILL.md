@@ -19,6 +19,9 @@ Outside the system repo, qualify refs as `system/…` (`flow show system/server:
 | Open a shell (humans) | `flow connect server:shell devbox` |
 | One-click equivalents | `flow check devbox:status`, `flow connect devbox:shell`, same for `workbox` |
 | Pull the latest repos and workspaces | `flow update server:repos devbox`; see the `fresh-repos` skill |
+| Match a server's flow to this machine's | `flow update server:flow devbox` |
+| Update Mochi on a server to the latest release | `flow update server:mochi devbox` |
+| Install the Mochi CLI on a server (no desktop app or license) | `flow install server:mochi workbox` |
 | Open the Ubuntu desktop | `flow open devbox:desktop` |
 | Persistent Claude on a server | `flow start devbox:claude`, `flow show devbox:claude`, `flow connect devbox:claude`; `install`/`stop server:claude <server>` |
 | Compare registry with reality | `flow check network:drift` |
@@ -49,8 +52,12 @@ opening a window. Hand it to the user:
 - `ufw` is off on the k3s nodes. Don't enable it casually: its default-deny can break k3s networking, and rules left over from earlier setup would take effect. The home router has no port forwarding, so services are reachable from the LAN and tailnet, not the internet.
 - The desktop is GNOME Desktop Sharing in `extend` mode, because devbox has no monitor. Use FreeRDP, not Windows App, which hangs after login against libfreerdp 3.32.1 (FreeRDP#13845). Keep Remote Login off.
 - Never put a password in a `sudo` command's arguments, because sudo logs full command lines. Pass it over stdin to `sudo sh -c 'IFS= read -r p; ...'`, as `bin/desktop-setup.sh` does for `grdctl`.
-- In Mochi, or through MCP on flow without the `fix/mcp-agent-ergonomics` changes, arguments split
-  on spaces. Pass flag args after `--`, and run multi-word remote commands from the CLI. Failed runs
-  may also report `isError: false`, so confirm with `get_execution_logs`.
+- Through Mochi's MCP `execute`, pass args as on a command line: shell-style quotes group words
+  (`devbox 'uname -a'`). Confirm a failed run's output with `get_execution_logs` and `tail`.
+- Mochi 0.3 is on devbox and workbox. The Mac's Mochi desktop app watches devbox as a remote machine: its runs and agent sessions
+  appear on the Mac's **Runs** and **Sessions** pages. It also pushes workspace trust and
+  container profiles to devbox (Settings → Synced settings). After the first push, which the user
+  confirms, later changes go out automatically. Licenses, AI keys and the remote list stay per
+  machine. Don't copy `trust.json` or `containers.yaml` between machines by hand.
 - Claude runs as Remote Control servers: systemd user services (`claude-<workspace>.service`) running tmux with `claude remote-control --spawn worktree`, one per workspace in the server's registry entry, in its `checkout` (default `~/workspaces/<host>/<owner>/<repo>`). Start new sessions from the desktop app, claude.ai, or mobile; each gets its own worktree, up to 8 per workspace. No session is pre-created. They start at boot, and the server restarts if it exits. `flow install server:claude` also pre-trusts every repo under `~/workspaces`, approves the flow MCP server (on servers without mochi; with mochi, agent-framework uses mochi's server instead), and updates agent-framework. Remote Control needs a full `/login`. Never answer a session's trust or permission prompts on the user's behalf. To drive Claude non-interactively, run `claude -p` in a checkout. These sessions deny `run_command`, `run_python`, and `run_executable` from both flow and mochi; use `execute` with a defined executable.
 - `flow check server:status` saves its result to flow's data store as `server.<name>.status`.

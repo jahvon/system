@@ -39,19 +39,16 @@ executables:
   - verb: new
     name: worktree
     description: |
-      Create a worktree of the current repo at .claude/worktrees/NAME (where Claude Code keeps them)
-      on a new branch from the latest origin default branch, with local Claude settings and env files
-      copied in. Prints the path. Run from inside the repo.
+      Create a worktree of the current repo with `mochi worktree add`, on a new BRANCH from the latest
+      origin default branch, under .claude/worktrees/ (where Claude Code keeps them) with no upstream.
+      Copies in local Claude settings and env files. Prints the path. Run from inside the repo.
     exec:
       dir: ./
       args:
         - pos: 1
-          envKey: NAME
-          required: true
-        - flag: branch
           envKey: BRANCH
-          default: ""
-      cmd: '"$FLOW_DEFINITION_DIR/worktrees.sh" new "$NAME"'
+          required: true
+      cmd: '"$FLOW_DEFINITION_DIR/worktrees.sh" new "$BRANCH"'
 
   - verb: update
     name: worktrees

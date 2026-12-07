@@ -65,7 +65,7 @@ executables:
   - verb: update
     name: flow
     description: |
-      Install this machine's flow version on a server, verifying the release checksum:
+      Install this machine's flow version on a server in ~/.local/bin, verifying the release checksum:
       `flow update server:flow devbox`. Changes the server. Safe to re-run.
     exec:
       dir: //tools/servers
@@ -74,6 +74,32 @@ executables:
           envKey: SERVER
           required: true
       cmd: ./bin/flow-upgrade.sh "$SERVER"
+
+  - verb: update
+    name: mochi
+    description: |
+      Update Mochi on a server to the latest release with `mochi cli update`, which verifies the checksum:
+      `flow update server:mochi devbox`. Fails with exit 3 if Mochi isn't installed there. Changes the server.
+    exec:
+      dir: //tools/servers
+      args:
+        - pos: 1
+          envKey: SERVER
+          required: true
+      cmd: ./bin/mochi-upgrade.sh "$SERVER"
+
+  - verb: install
+    name: mochi
+    description: |
+      Install the Mochi CLI on a server, without the desktop app or a license, so the Mac's desktop app
+      can watch it: `flow install server:mochi workbox`. Does nothing if Mochi is already there. Changes the server.
+    exec:
+      dir: //tools/servers
+      args:
+        - pos: 1
+          envKey: SERVER
+          required: true
+      cmd: ./bin/mochi-install.sh "$SERVER"
 
   - verb: show
     name: workspaces

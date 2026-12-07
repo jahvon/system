@@ -7,12 +7,19 @@ tags: [flow, cli, maintenance, tools]
 executables:
   - verb: update
     name: cli
-    description: Install flow workspace and sync configurations
+    description: |
+      Install or upgrade the flow CLI to the latest release in ~/.local/bin, verifying its checksum (no sudo),
+      and regenerate its zsh completion. Pin a version with `-- --version=2.5.2`.
     exec:
+      dir: //tools/flow
+      args:
+        - flag: version
+          envKey: FLOW_VERSION
+          default: ""
       cmd: |
         set -e
-        if (command -v flow > /dev/null); then echo "Upgrading flow..."; else echo "Installing flow..."; fi
-        curl -sSL https://raw.githubusercontent.com/flowexec/flow/main/scripts/install.sh | bash
+        ./install-flow.sh
+        export PATH="$HOME/.local/bin:$PATH"
 
         echo "Updating flow zsh autocompletion..."
         mkdir -p ~/.zsh/completions
