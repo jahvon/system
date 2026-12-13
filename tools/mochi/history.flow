@@ -1,0 +1,58 @@
+# yaml-language-server: $schema=https://flowexec.io/schemas/flowfile_schema.json
+
+visibility: public
+namespace: mochi
+tags: [mochi, history]
+description: Seed mochi's run history from local agent and shell history (see the mochi-history skill)
+
+executables:
+  - verb: scan
+    name: history
+    description: |
+      Summarize command signatures from Claude Code, Codex and zsh history per registered workspace,
+      with counts, failures and any mochi ref they already ran. Writes nothing. Secret-shaped
+      commands are dropped first.
+    exec:
+      args:
+        - flag: days
+          envKey: DAYS
+          default: "0"
+        - flag: min
+          envKey: MIN
+          default: "3"
+      cmd: python3 -I "$FLOW_WORKSPACE_PATH/.claude/skills/mochi-history/scripts/extract.py" summary --days "$DAYS" --min "$MIN"
+
+  - verb: import
+    name: history
+    description: |
+      Back up the run-history store, then add a run for each Claude Code command that a workspace's
+      mochi-history.json maps to one of its executables. Re-running replaces those records rather
+      than adding duplicates; `remove mochi:history` takes them all out.
+    exec:
+      args:
+        - flag: days
+          envKey: DAYS
+          default: "0"
+      cmd: |
+        set -e
+        scripts="$FLOW_WORKSPACE_PATH/.claude/skills/mochi-history/scripts"
+        records="$(mktemp)"
+        trap 'rm -f "$records"' EXIT
+        python3 -I "$scripts/extract.py" records --days "$DAYS" > "$records"
+        "$scripts/store.sh" apply < "$records"
+
+  - verb: check
+    name: history
+    description: Verify the run-history store has the layout the importer writes, and count imported runs per executable.
+    exec:
+      cmd: |
+        set -e
+        scripts="$FLOW_WORKSPACE_PATH/.claude/skills/mochi-history/scripts"
+        "$scripts/store.sh" check
+        "$scripts/store.sh" list
+
+  - verb: remove
+    name: history
+    description: Remove every imported run from the run-history store. Runs mochi recorded itself are untouched.
+    exec:
+      cmd: '"$FLOW_WORKSPACE_PATH/.claude/skills/mochi-history/scripts/store.sh" undo'

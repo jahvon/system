@@ -28,6 +28,7 @@ silently drifts from the repo.
 | iTerm profiles and colors | `flow install preferences:iterm` |
 | Claude Code + agent-framework | `flow install claude:setup` |
 | Repo-scoped workspace plugins (after a new worktree, or drift) | `flow apply claude:repo-plugins`, `flow check claude:repo-plugins` |
+| Seed mochi's run history from local agent history | the `mochi-history` skill (`flow scan\|import\|check\|remove mochi:history`) |
 | Rust (opt-in per machine) | `flow install rust` |
 | Worktrees (list, new, sync Claude settings, clean up) | see the `worktrees` skill |
 | Go tools / module tasks | `flow install go:tools`, `flow build\|test\|lint go:module` |
