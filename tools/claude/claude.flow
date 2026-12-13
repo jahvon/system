@@ -36,4 +36,40 @@ executables:
         done
 
         # agent:global is private to its workspace, so run it from inside the checkout
-        cd "$AF" && flow install agent:global
+        (cd "$AF" && flow install agent:global)
+
+        "$FLOW_DEFINITION_DIR/repo-plugins.sh" apply
+
+  - verb: apply
+    name: repo-plugins
+    description: |
+      Install each workspace's repo-scoped Claude plugin (.claude-plugin/repo-scope.json) into every
+      local clone and worktree of the repos it targets, at local scope, with its skill overrides.
+      Only the gitignored .claude/settings.local.json of those checkouts changes. Safe to re-run;
+      run it again after creating a worktree, or pass `--checkout=PATH` for just that one.
+    exec:
+      args:
+        - flag: checkout
+          envKey: CHECKOUT
+          default: ""
+      cmd: '"$FLOW_DEFINITION_DIR/repo-plugins.sh" apply'
+
+  - verb: check
+    name: repo-plugins
+    description: Report checkouts of a scoped repo that are missing their workspace plugin or skill overrides.
+    exec:
+      args:
+        - flag: checkout
+          envKey: CHECKOUT
+          default: ""
+      cmd: '"$FLOW_DEFINITION_DIR/repo-plugins.sh" check'
+
+  - verb: remove
+    name: repo-plugins
+    description: Uninstall repo-scoped workspace plugins and their skill overrides from every matching checkout.
+    exec:
+      args:
+        - flag: checkout
+          envKey: CHECKOUT
+          default: ""
+      cmd: '"$FLOW_DEFINITION_DIR/repo-plugins.sh" remove'

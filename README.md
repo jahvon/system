@@ -53,6 +53,7 @@ flow apply containers:profiles      # save the go/node/terraform/aws/dev profile
 flow run bootstrap:ubuntu-server    # Linux server setup from an existing checkout
 flow install rust                   # opt-in Rust toolchain via mise
 flow install claude:setup           # Claude Code + agent-framework (CLAUDE.md, settings, plugins)
+flow apply claude:repo-plugins      # workspace plugins scoped to their target repos' checkouts (check/remove too)
 flow install preferences:iterm      # Everforest iTerm profiles (shell, flow library, k9s)
 flow migrate flow:vault -- --target=op --to=<vault>   # copy a flow vault into 1Password/AWS SSM (dry run first)
 

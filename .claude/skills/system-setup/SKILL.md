@@ -27,6 +27,7 @@ silently drifts from the repo.
 | Check every profile runs on this machine | `flow check containers:profiles` |
 | iTerm profiles and colors | `flow install preferences:iterm` |
 | Claude Code + agent-framework | `flow install claude:setup` |
+| Repo-scoped workspace plugins (after a new worktree, or drift) | `flow apply claude:repo-plugins`, `flow check claude:repo-plugins` |
 | Rust (opt-in per machine) | `flow install rust` |
 | Worktrees (list, new, sync Claude settings, clean up) | see the `worktrees` skill |
 | Go tools / module tasks | `flow install go:tools`, `flow build\|test\|lint go:module` |
@@ -68,6 +69,11 @@ For remote machines, SSH, Tailscale, and network state, use the `servers` skill.
 - **Claude Code settings** are not managed here. agent-framework builds them from its
   `global/settings.base.json` plus `~/.claude/settings.overlay.json`; `claude:setup` only
   calls it.
+- **Repo-scoped plugins:** a workspace that ships `.claude-plugin/marketplace.json` and
+  `.claude-plugin/repo-scope.json` (`repos`, `skillOverrides`) gets its plugin installed at
+  local scope in every clone and worktree of those repos, never at user scope. The plugin's
+  content stays in that workspace's repo, so private workspaces keep it private; this repo holds
+  only the installer.
 
 ## Verify before calling it done
 
