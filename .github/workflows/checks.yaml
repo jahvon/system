@@ -14,7 +14,10 @@ jobs:
         with:
           install: false
       - name: Install flow
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # Resolve the version through gh: unauthenticated API calls from shared runners get rate-limited.
         run: |
-          ./tools/flow/install-flow.sh
+          FLOW_VERSION=$(gh release view -R flowexec/flow --json tagName -q .tagName) ./tools/flow/install-flow.sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - run: ./tools/system/tests/static.sh
