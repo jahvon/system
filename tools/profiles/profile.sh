@@ -12,7 +12,7 @@
 #   OP_ACCOUNT="my.1password.com" # the 1Password account holding OP_SSH_REF
 #   OP_SSH_REF="op://Work/github ssh"   # optional SSH Key item; keep it out of vaults shared with a team
 #   CLAUDE_ALLOW_MCP=""           # user-scope MCP servers allowed under the root (e.g. "mochi")
-#   CLAUDE_ENABLE_MCPJSON=""      # servers from the checkouts' own .mcp.json to enable, e.g. "linear sentry"
+#   CLAUDE_ENABLE_MCPJSON=""      # the only servers from the checkouts' own .mcp.json to enable, e.g. "linear sentry"
 #
 #   profile.sh apply|check|remove
 #
@@ -234,9 +234,13 @@ apply_claude() {
     mkdir -p "$checkout/.claude"
     [ -f "$settings" ] || echo '{}' > "$settings"
     # Connectors first, so the server list below is only what is left to deny
-    jq --arg gh "$GH_DIR" --arg on "$CLAUDE_ENABLE_MCPJSON" '.disableClaudeAiConnectors = true
+    # With an enable list, the checkout's other .mcp.json servers are disabled, so a trust prompt can't approve them
+    jq --arg gh "$GH_DIR" --arg on "$CLAUDE_ENABLE_MCPJSON" \
+      --argjson own "$(jq -c '.mcpServers // {} | keys' "$checkout/.mcp.json" 2> /dev/null || echo '[]')" '.disableClaudeAiConnectors = true
       | .env = ((.env // {}) + {GH_CONFIG_DIR: $gh, OP_SERVICE_ACCOUNT_TOKEN: ""})
-      | .enabledMcpjsonServers = (((.enabledMcpjsonServers // []) + ($on | split(" ") | map(select(. != "")))) | unique)' \
+      | .enabledMcpjsonServers = (((.enabledMcpjsonServers // []) + ($on | split(" ") | map(select(. != "")))) | unique)
+      | if $on == "" then . else
+          .disabledMcpjsonServers = (((.disabledMcpjsonServers // []) + ($own - ($on | split(" ")))) | unique) end' \
       "$settings" > "$settings.tmp" && mv "$settings.tmp" "$settings"
     deny='[]'
     while read -r name; do
