@@ -238,9 +238,10 @@ apply_claude() {
     [ -f "$settings" ] || echo '{}' > "$settings"
     # Connectors first, so the server list below is only what is left to deny
     # With an enable list, the checkout's other .mcp.json servers are disabled, so a trust prompt can't approve them
-    jq --arg gh "$GH_DIR" --arg on "$CLAUDE_ENABLE_MCPJSON" \
+    # git's ssh offers only the profile key, so the personal key on disk or in the agent can't reach personal repos
+    jq --arg gh "$GH_DIR" --arg on "$CLAUDE_ENABLE_MCPJSON" --arg gitssh "ssh -o IdentitiesOnly=yes -o IdentityFile=$KEY" \
       --argjson own "$(jq -c '.mcpServers // {} | keys' "$checkout/.mcp.json" 2> /dev/null || echo '[]')" '.disableClaudeAiConnectors = true
-      | .env = ((.env // {}) + {GH_CONFIG_DIR: $gh, OP_SERVICE_ACCOUNT_TOKEN: ""})
+      | .env = ((.env // {}) + {GH_CONFIG_DIR: $gh, OP_SERVICE_ACCOUNT_TOKEN: "", GIT_SSH_COMMAND: $gitssh})
       | .enabledMcpjsonServers = (((.enabledMcpjsonServers // []) + ($on | split(" ") | map(select(. != "")))) | unique)
       | if $on == "" then . else
           .disabledMcpjsonServers = (((.disabledMcpjsonServers // []) + ($own - ($on | split(" ")))) | unique) end' \
@@ -312,6 +313,14 @@ check() {
     settings="$checkout/$LOCAL_SETTINGS"
     jq -e '.disableClaudeAiConnectors == true' "$settings" > /dev/null 2>&1 \
       && pass "claude.ai connectors off in $checkout" || fail "claude.ai connectors are on in $checkout"
+    out="$(jq -r '.env.GIT_SSH_COMMAND // ""' "$settings" 2> /dev/null)"
+    if [ -z "$out" ]; then
+      fail "git ssh in $checkout sessions isn't limited to the $PROFILE key (run apply)"
+    elif probe="$($out -T -o BatchMode=yes -o ConnectTimeout=8 git@github.com 2>&1)"; [[ "$probe" == "Hi $GITHUB_LOGIN!"* ]]; then
+      pass "git ssh in $checkout sessions authenticates only as $GITHUB_LOGIN"
+    else
+      fail "git ssh in $checkout sessions: $(printf '%s' "${probe:-no answer}" | head -1)"
+    fi
     while read -r name; do
       [ -n "$name" ] || continue
       jq -e --arg r "$(tool_prefix "$name")" '(.permissions.deny // []) | index($r)' "$settings" > /dev/null 2>&1 \
@@ -327,7 +336,7 @@ remove() {
   while read -r checkout; do
     [ -n "$checkout" ] && [ -f "$checkout/$LOCAL_SETTINGS" ] || continue
     settings="$checkout/$LOCAL_SETTINGS"
-    jq --argjson d "$deny" 'del(.disableClaudeAiConnectors) | del(.env.GH_CONFIG_DIR, .env.OP_SERVICE_ACCOUNT_TOKEN)
+    jq --argjson d "$deny" 'del(.disableClaudeAiConnectors) | del(.env.GH_CONFIG_DIR, .env.OP_SERVICE_ACCOUNT_TOKEN, .env.GIT_SSH_COMMAND)
       | .permissions.deny = ((.permissions.deny // []) - $d)' "$settings" > "$settings.tmp" && mv "$settings.tmp" "$settings"
   done <<< "$(checkouts)"
   git config --global --remove-section "includeIf.gitdir:$PROFILE_ROOT/" 2> /dev/null || true
