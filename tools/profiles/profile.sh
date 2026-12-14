@@ -10,14 +10,16 @@
 #   GITHUB_LOGIN="..."            # the profile's GitHub account
 #   GITHUB_OWNERS="Org org"       # owners whose github.com remotes use the profile's key (case-sensitive)
 #   OP_ACCOUNT="my.1password.com" # the 1Password account holding OP_SSH_REF
-#   OP_SSH_REF="op://Work/github ssh"   # an SSH Key item; keep it out of vaults shared with a team
+#   OP_SSH_REF="op://Work/github ssh"   # optional SSH Key item; keep it out of vaults shared with a team
 #   CLAUDE_ALLOW_MCP=""           # user-scope MCP servers allowed under the root (e.g. "mochi")
 #   CLAUDE_ENABLE_MCPJSON=""      # servers from the checkouts' own .mcp.json to enable, e.g. "linear sentry"
 #
 #   profile.sh apply|check|remove
 #
-# The SSH private key stays in 1Password. On macOS the 1Password agent serves it; on Linux it is read
-# with the profile's own service account token (~/.config/op/<profile>-service-account-token).
+# With OP_SSH_REF the private key stays in 1Password: on macOS the 1Password agent serves it, on Linux it
+# is read with the profile's own service account token (~/.config/op/<profile>-service-account-token).
+# Without it, the machine gets its own key. Either way, apply adds the public key to GITHUB_LOGIN's
+# account through the profile's gh login.
 set -euo pipefail
 
 MODE="${1:-check}"
@@ -43,11 +45,12 @@ load() {
   unset PROFILE PROFILE_ROOT GIT_NAME GIT_EMAIL GITHUB_LOGIN GITHUB_OWNERS OP_ACCOUNT OP_SSH_REF CLAUDE_ALLOW_MCP CLAUDE_ENABLE_MCPJSON
   # shellcheck disable=SC1090
   . "$1"
-  for v in PROFILE PROFILE_ROOT GIT_NAME GIT_EMAIL GITHUB_LOGIN GITHUB_OWNERS OP_SSH_REF; do
+  for v in PROFILE PROFILE_ROOT GIT_NAME GIT_EMAIL GITHUB_LOGIN GITHUB_OWNERS; do
     [ -n "${!v:-}" ] || die "$1 does not set $v"
   done
   PROFILE_ROOT="${PROFILE_ROOT%/}"
   OP_ACCOUNT="${OP_ACCOUNT:-my.1password.com}"
+  OP_SSH_REF="${OP_SSH_REF:-}"
   OP_SSH_REF="${OP_SSH_REF%/}"
   CLAUDE_ALLOW_MCP="${CLAUDE_ALLOW_MCP:-}"
   CLAUDE_ENABLE_MCPJSON="${CLAUDE_ENABLE_MCPJSON:-}"
@@ -57,7 +60,9 @@ load() {
   GH_DIR="$HOME/.config/gh-$PROFILE"
   OP_TOKEN_FILE="$HOME/.config/op/$PROFILE-service-account-token"
   STATE="$PROFILES_DIR/$PROFILE.state.json"
-  if [ "$OS" = Darwin ]; then KEY="$HOME/.ssh/$PROFILE-github.pub"; else KEY="$HOME/.ssh/$PROFILE-github"; fi
+  # On macOS the 1Password agent holds the private half, so ssh is pointed at the public one
+  if [ "$OS" = Darwin ] && [ -n "$OP_SSH_REF" ]; then KEY="$HOME/.ssh/$PROFILE-github.pub"; else KEY="$HOME/.ssh/$PROFILE-github"; fi
+  PUB="${KEY%.pub}.pub"
 }
 
 # 1Password as the profile: on Linux only its service account, never the personal one from the environment
@@ -97,7 +102,10 @@ apply_ssh() {
   mkdir -p "$HOME/.ssh/config.d"
   chmod 700 "$HOME/.ssh" "$HOME/.ssh/config.d"
   if [ ! -s "$KEY" ]; then
-    if [ "$OS" = Darwin ]; then
+    if [ -z "$OP_SSH_REF" ]; then
+      ssh-keygen -q -t ed25519 -C "$GIT_EMAIL $(hostname -s)" -f "$KEY" -N ""
+      log "  ssh: generated $KEY for this machine"
+    elif [ "$OS" = Darwin ]; then
       op_profile read "$OP_SSH_REF/public key" > "$KEY.tmp" && mv "$KEY.tmp" "$KEY" \
         || { rm -f "$KEY.tmp"; log "  [NEXT] put the SSH key in 1Password at $OP_SSH_REF, then re-run"; }
     elif [ -s "$OP_TOKEN_FILE" ]; then
@@ -162,10 +170,30 @@ apply_gh() {
   mkdir -p "$GH_DIR"
   chmod 700 "$GH_DIR"
   [ -f "$GH_DIR/config.yml" ] || printf 'version: 1\ngit_protocol: ssh\n' > "$GH_DIR/config.yml"
-  if GH_CONFIG_DIR="$GH_DIR" gh auth status > /dev/null 2>&1; then
-    log "  gh: logged in under $GH_DIR"
+  local who
+  if ! who="$(GH_CONFIG_DIR="$GH_DIR" gh api user -q .login 2> /dev/null)"; then
+    log "  [NEXT] GH_CONFIG_DIR=$GH_DIR gh auth login --git-protocol ssh --skip-ssh-key -s admin:public_key   (as $GITHUB_LOGIN), then re-run"
+    return
+  fi
+  [ "$who" = "$GITHUB_LOGIN" ] || { log "  [NEXT] $GH_DIR is logged in as $who, not $GITHUB_LOGIN; log in again"; return; }
+  log "  gh: logged in as $who under $GH_DIR"
+  register_key
+}
+
+# Adds the profile's public key to its GitHub account unless it is already there
+register_key() {
+  local keys
+  [ -s "$PUB" ] || return 0
+  if ! keys="$(GH_CONFIG_DIR="$GH_DIR" gh api user/keys -q '.[].key' 2> /dev/null)"; then
+    log "  [NEXT] GH_CONFIG_DIR=$GH_DIR gh auth refresh -h github.com -s admin:public_key, then re-run"
+    return
+  fi
+  if grep -qxF "$(cut -d' ' -f1,2 "$PUB")" <<< "$keys"; then
+    log "  gh: $PUB is on $GITHUB_LOGIN's account"
+  elif GH_CONFIG_DIR="$GH_DIR" gh ssh-key add "$PUB" --title "$PROFILE $(hostname -s)" > /dev/null; then
+    log "  gh: added $PUB to $GITHUB_LOGIN's account"
   else
-    log "  [NEXT] GH_CONFIG_DIR=$GH_DIR gh auth login --git-protocol ssh --skip-ssh-key   (as $GITHUB_LOGIN)"
+    log "  [NEXT] could not add $PUB to $GITHUB_LOGIN's account"
   fi
 }
 
@@ -296,8 +324,10 @@ remove() {
       | .permissions.deny = ((.permissions.deny // []) - $d)' "$settings" > "$settings.tmp" && mv "$settings.tmp" "$settings"
   done <<< "$(checkouts)"
   git config --global --remove-section "includeIf.gitdir:$PROFILE_ROOT/" 2> /dev/null || true
-  rm -f "$GIT_CONF" "$SSH_CONF" "$STATE" "$KEY" "$KEY.pub" "$HOME/.zsh/profiles.zsh"
-  log "  removed; $GH_DIR, $OP_TOKEN_FILE and $PROFILE_ROOT are left in place"
+  rm -f "$GIT_CONF" "$SSH_CONF" "$STATE" "$HOME/.zsh/profiles.zsh"
+  # A copy from 1Password can be fetched again; a machine's own key is the only copy
+  [ -z "$OP_SSH_REF" ] || rm -f "$KEY" "$PUB"
+  log "  removed; $GH_DIR, $OP_TOKEN_FILE, $PROFILE_ROOT and any machine key are left in place"
 }
 
 case "$MODE" in apply | check | remove) ;; *) die "unknown mode: $MODE (apply|check|remove)" ;; esac
