@@ -1,6 +1,8 @@
 #!/bin/sh
 # Prepares a server to read flow secrets from 1Password with a service account. Copies vault references,
 # never secret values. The token is created separately, and is piped straight to the server by the user.
+# Only the vault's own op commands read the token file; it is never exported, so agent sessions and
+# other identities on the server don't inherit it.
 #   usage: secrets.sh <server>
 set -eu
 SERVERS_DIR="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
@@ -49,18 +51,23 @@ else
     echo "[DONE] installed op $(op --version), signature verified"
 fi
 
-# Loaded in every shell, including the non-interactive ones flow and systemd sessions use.
-line='[ -s ~/.config/op/service-account-token ] && export OP_SERVICE_ACCOUNT_TOKEN="$(cat ~/.config/op/service-account-token)"'
+# Earlier setups exported the token from every shell
 touch "$HOME/.zshenv.local"
-sed -i '/^\[ -f ~\/.config\/op\/service-account-token \]/d' "$HOME/.zshenv.local"
-grep -qxF "$line" "$HOME/.zshenv.local" || printf '%s\n' "$line" >> "$HOME/.zshenv.local"
-echo "[DONE] ~/.zshenv.local loads the token file when it exists"
+sed -i '/config\/op\/service-account-token.*OP_SERVICE_ACCOUNT_TOKEN/d' "$HOME/.zshenv.local"
 
 if ! flow vault get "$vault" -o json >/dev/null 2>&1; then
     flow vault create "$vault" --type external --config "$HOME/.config/op/flow-vault.json" >/dev/null
     echo "[DONE] created flow vault $vault"
 fi
 store=$(flow vault get "$vault" -o json | jq -r '.path')
+# The vault's op commands read the token file themselves
+vault_config="$(dirname "$store")/configs/$vault.json"
+token='OP_SERVICE_ACCOUNT_TOKEN="$(cat "$HOME/.config/op/service-account-token")" '
+tmp_config=$(mktemp)
+jq --arg t "$token" '(.external.get.cmd, .external.metadata.cmd) |= (if startswith($t) then . else $t + . end)' \
+    "$vault_config" > "$tmp_config"
+install -m 600 "$tmp_config" "$vault_config" && rm -f "$tmp_config"
+echo "[DONE] vault $vault reads the token file only for its own op commands"
 mkdir -p "$store"
 install -m 600 "$HOME/.config/op/flow-links.json" "$store/vault-$vault.links.json"
 rm -f "$HOME/.config/op/flow-links.json" "$HOME/.config/op/flow-vault.json"
