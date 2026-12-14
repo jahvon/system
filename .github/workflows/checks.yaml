@@ -13,7 +13,7 @@ jobs:
       - uses: jdx/mise-action@v5
         with:
           install: false
-      - uses: flowexec/action@v1
+      - uses: flowexec/action@fix/cache-key-latest
         with:
           executable: test system:static
           workspace-name: system
