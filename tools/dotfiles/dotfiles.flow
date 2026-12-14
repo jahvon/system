@@ -50,6 +50,11 @@ executables:
           fi
         fi
         mise install
+        # MISE_NODE_COREPACK covers new Node installs only; give existing ones their yarn/pnpm shims
+        for v in $(mise ls --installed node --json | jq -r '.[].version'); do
+          mise exec "node@$v" -- corepack enable
+        done
+        mise reshim
         echo "[DONE] mise tools installed"
 
   # -- Individual Dotfile Installers --
