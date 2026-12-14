@@ -58,6 +58,12 @@ load() {
   SSH_CONF="$HOME/.ssh/config.d/profile-$PROFILE.conf"
   GIT_CONF="$HOME/.config/git/profile-$PROFILE.gitconfig"
   GH_DIR="$HOME/.config/gh-$PROFILE"
+  # Its own flow home, so the personal vaults, workspaces and run history don't exist there
+  FLOW_HOME_ENV="$(jq -nc --arg p "$PROFILE" --arg h "$HOME" '{
+    FLOW_CONFIG_DIR: "\($h)/.config/flow-\($p)", FLOW_CACHE_DIR: "\($h)/.cache/flow-\($p)",
+    FLOW_STATE_DIR: "\($h)/.local/state/flow-\($p)", MOCHI_CONFIG_DIR: "\($h)/.config/mochi-\($p)"}')"
+  # Personal credentials on disk that the profile's sessions have no reason to read
+  PERSONAL_FILE_DENY='["Read(~/.config/op/**)","Read(~/.ssh/id_*)"]'
   OP_TOKEN_FILE="$HOME/.config/op/$PROFILE-service-account-token"
   STATE="$PROFILES_DIR/$PROFILE.state.json"
   # On macOS the 1Password agent holds the private half, so ssh is pointed at the public one
@@ -210,9 +216,11 @@ write_shell_hook() {
     echo '  case "$PWD/" in'
     while read -r f; do
       [ -n "$f" ] || continue
-      (load "$f"; printf '    "%s/"*) export GH_CONFIG_DIR="%s" ;;\n' "$PROFILE_ROOT" "$GH_DIR")
+      (load "$f"; printf '    "%s/"*) export GH_CONFIG_DIR="%s" %s ;;\n' "$PROFILE_ROOT" "$GH_DIR" \
+        "$(jq -r 'to_entries | map("\(.key)=\"\(.value)\"") | join(" ")' <<< "$FLOW_HOME_ENV")")
     done <<< "$(profile_files)"
-    echo '    *) [[ "${GH_CONFIG_DIR:-}" == "$HOME"/.config/gh-* ]] && unset GH_CONFIG_DIR ;;'
+    echo '    *) [[ "${GH_CONFIG_DIR:-}" == "$HOME"/.config/gh-* ]] && unset GH_CONFIG_DIR'
+    echo '       [[ "${FLOW_CONFIG_DIR:-}" == "$HOME"/.config/flow-* ]] && unset FLOW_CONFIG_DIR FLOW_CACHE_DIR FLOW_STATE_DIR MOCHI_CONFIG_DIR ;;'
     echo "  esac"
     echo "}"
     echo "autoload -Uz add-zsh-hook"
@@ -240,20 +248,21 @@ apply_claude() {
     # With an enable list, the checkout's other .mcp.json servers are disabled, so a trust prompt can't approve them
     # git's ssh offers only the profile key, so the personal key on disk or in the agent can't reach personal repos
     jq --arg gh "$GH_DIR" --arg on "$CLAUDE_ENABLE_MCPJSON" --arg gitssh "ssh -o IdentitiesOnly=yes -o IdentityFile=$KEY" \
+      --argjson flow "$FLOW_HOME_ENV" \
       --argjson own "$(jq -c '.mcpServers // {} | keys' "$checkout/.mcp.json" 2> /dev/null || echo '[]')" '.disableClaudeAiConnectors = true
-      | .env = ((.env // {}) + {GH_CONFIG_DIR: $gh, OP_SERVICE_ACCOUNT_TOKEN: "", GIT_SSH_COMMAND: $gitssh})
+      | .env = ((.env // {}) + {GH_CONFIG_DIR: $gh, OP_SERVICE_ACCOUNT_TOKEN: "", GIT_SSH_COMMAND: $gitssh} + $flow)
       | .enabledMcpjsonServers = (((.enabledMcpjsonServers // []) + ($on | split(" ") | map(select(. != "")))) | unique)
       | if $on == "" then . else
           .disabledMcpjsonServers = (((.disabledMcpjsonServers // []) + ($own - ($on | split(" ")))) | unique) end' \
       "$settings" > "$settings.tmp" && mv "$settings.tmp" "$settings"
-    deny='[]'
+    deny="$PERSONAL_FILE_DENY"
     while read -r name; do
       [ -n "$name" ] && deny="$(jq -c --arg r "$(tool_prefix "$name")" '. + [$r]' <<< "$deny")"
     done <<< "$(foreign_servers "$checkout")"
     jq --argjson d "$deny" '.permissions.deny = (((.permissions.deny // []) + $d) | unique)' \
       "$settings" > "$settings.tmp" && mv "$settings.tmp" "$settings"
     added="$(jq -c --argjson d "$deny" '(. + $d) | unique' <<< "$added")"
-    log "  claude: $checkout (connectors off, $(jq length <<< "$deny") personal MCP servers denied)"
+    log "  claude: $checkout (connectors off, $(($(jq length <<< "$deny") - $(jq length <<< "$PERSONAL_FILE_DENY"))) personal MCP servers and the personal key files denied, own flow home)"
   done <<< "$(checkouts)"
   mkdir -p "$(dirname "$STATE")"
   jq -n --argjson deny "$added" '{deny: $deny}' > "$STATE"
@@ -267,6 +276,8 @@ apply() {
   apply_ssh
   apply_git
   apply_gh
+  jq -r '.[]' <<< "$FLOW_HOME_ENV" | while read -r d; do mkdir -p "$d"; done
+  log "  flow: own home under $(jq -r .FLOW_CONFIG_DIR <<< "$FLOW_HOME_ENV") and its cache/state siblings"
   apply_claude
 }
 
@@ -307,12 +318,25 @@ check() {
     fail "gh under the root: $(printf '%s' "$out" | head -1)"
   fi
 
+  if command -v flow > /dev/null; then
+    local personal seen leaked
+    personal="$(env -u FLOW_CONFIG_DIR -u FLOW_CACHE_DIR -u FLOW_STATE_DIR flow vault list -o json 2> /dev/null | jq -r '.vaults[].name' || true)"
+    # shellcheck disable=SC2046
+    seen="$(env $(jq -r 'to_entries[] | "\(.key)=\(.value)"' <<< "$FLOW_HOME_ENV") flow vault list -o json 2> /dev/null | jq -r '.vaults[].name' || true)"
+    leaked="$(comm -12 <(sort <<< "$personal") <(sort <<< "$seen") | grep . | paste -sd' ' || true)"
+    [ -z "$leaked" ] && pass "flow in the profile's home sees none of the default home's vaults" || fail "flow in the profile's home sees vaults: $leaked"
+  fi
+
   command -v claude > /dev/null || return 0
   while read -r checkout; do
     [ -n "$checkout" ] || continue
     settings="$checkout/$LOCAL_SETTINGS"
     jq -e '.disableClaudeAiConnectors == true' "$settings" > /dev/null 2>&1 \
       && pass "claude.ai connectors off in $checkout" || fail "claude.ai connectors are on in $checkout"
+    jq -e --argjson f "$FLOW_HOME_ENV" --argjson d "$PERSONAL_FILE_DENY" '(.env // {}) as $e | (.permissions.deny // []) as $p
+      | ($f | to_entries | all($e[.key] == .value)) and ($d | all(. as $r | $p | index($r)))' "$settings" > /dev/null 2>&1 \
+      && pass "$checkout sessions use the profile's flow home and can't read the personal key files" \
+      || fail "$checkout sessions miss the profile's flow home or the key-file deny rules (run apply)"
     out="$(jq -r '.env.GIT_SSH_COMMAND // ""' "$settings" 2> /dev/null)"
     if [ -z "$out" ]; then
       fail "git ssh in $checkout sessions isn't limited to the $PROFILE key (run apply)"
@@ -336,14 +360,15 @@ remove() {
   while read -r checkout; do
     [ -n "$checkout" ] && [ -f "$checkout/$LOCAL_SETTINGS" ] || continue
     settings="$checkout/$LOCAL_SETTINGS"
-    jq --argjson d "$deny" 'del(.disableClaudeAiConnectors) | del(.env.GH_CONFIG_DIR, .env.OP_SERVICE_ACCOUNT_TOKEN, .env.GIT_SSH_COMMAND)
+    jq --argjson d "$deny" 'del(.disableClaudeAiConnectors) | del(.env.GH_CONFIG_DIR, .env.OP_SERVICE_ACCOUNT_TOKEN, .env.GIT_SSH_COMMAND,
+        .env.FLOW_CONFIG_DIR, .env.FLOW_CACHE_DIR, .env.FLOW_STATE_DIR, .env.MOCHI_CONFIG_DIR)
       | .permissions.deny = ((.permissions.deny // []) - $d)' "$settings" > "$settings.tmp" && mv "$settings.tmp" "$settings"
   done <<< "$(checkouts)"
   git config --global --remove-section "includeIf.gitdir:$PROFILE_ROOT/" 2> /dev/null || true
   rm -f "$GIT_CONF" "$SSH_CONF" "$STATE" "$HOME/.zsh/profiles.zsh"
   # A copy from 1Password can be fetched again; a machine's own key is the only copy
   [ -z "$OP_SSH_REF" ] || rm -f "$KEY" "$PUB"
-  log "  removed; $GH_DIR, $OP_TOKEN_FILE, $PROFILE_ROOT and any machine key are left in place"
+  log "  removed; $GH_DIR, the profile's flow home, $OP_TOKEN_FILE, $PROFILE_ROOT and any machine key are left in place"
 }
 
 case "$MODE" in apply | check | remove) ;; *) die "unknown mode: $MODE (apply|check|remove)" ;; esac
