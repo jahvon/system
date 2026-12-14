@@ -50,9 +50,15 @@ executables:
           fi
         fi
         mise install
-        # MISE_NODE_COREPACK covers new Node installs only; give existing ones their yarn/pnpm shims
+        # MISE_NODE_COREPACK covers new Node installs only; give existing ones their yarn/pnpm shims.
+        # Use each Node's own corepack: Node 25+ has none, and a stray one on PATH links into mise's shims.
         for v in $(mise ls --installed node --json | jq -r '.[].version'); do
-          mise exec "node@$v" -- corepack enable
+          cp="$(mise where "node@$v")/bin/corepack"
+          if [ -x "$cp" ]; then
+            mise exec "node@$v" -- "$cp" enable
+          else
+            echo "[WARN] node@$v has no bundled corepack; skipping yarn/pnpm shims for it"
+          fi
         done
         mise reshim
         echo "[DONE] mise tools installed"
