@@ -46,6 +46,7 @@ executables:
               echo "agent-framework is not installed here; skipping Claude setup update"
             fi
         - ref: apply claude:repo-plugins
+        - ref: apply identity:profiles
 
         - cmd: |
             echo ""

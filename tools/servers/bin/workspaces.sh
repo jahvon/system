@@ -11,7 +11,12 @@ name=$(reg_require_server "${2:-}")
 remote() { ssh -o BatchMode=yes -o ConnectTimeout=8 "$name" 'export PATH="$HOME/.local/bin:/usr/local/bin:$PATH"; '"$1"; }
 
 registered() { remote 'flow workspace list -o json' | jq -r '.workspaces[] | "\(.name)\t\(.path)"'; }
-wanted() { N="$name" yq -r '(.servers[env(N)].workspaces // [])[]' "$INVENTORY"; }
+# Workspaces with `flow: false` are checkouts for Claude sessions only, never registered with flow
+wanted() {
+    for ws in $(N="$name" yq -r '(.servers[env(N)].workspaces // [])[]' "$INVENTORY"); do
+        [ "$(W="$ws" yq -r '.workspaces[env(W)].flow' "$INVENTORY")" = false ] || echo "$ws"
+    done
+}
 
 case "$action" in
     show)

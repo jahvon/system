@@ -8,6 +8,10 @@ allowed-tools: mcp__flow__execute, mcp__flow__get_executable, mcp__flow__list_ex
 
 `tools/servers/inventory.yaml` in the `system` workspace is the source of truth for machines,
 clusters, and the network. Change facts there, then run `flow apply server:ssh-config`.
+Entries that must stay out of this public repo, such as work repos, go in
+`~/.config/system/inventory.local.yaml` on the machine running the scripts. It is merged over
+the inventory, with lists appended. A workspace with `flow: false` gets a checkout and a
+Remote Control server but is never registered with flow.
 
 Outside the system repo, qualify refs as `system/…` (`flow show system/server:list`).
 
