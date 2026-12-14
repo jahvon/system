@@ -6,6 +6,7 @@ brew "powerlevel10k"
 brew "zsh-autosuggestions"
 brew "zsh-syntax-highlighting"
 brew "fzf"
+brew "tmux"
 brew "ripgrep"
 brew "fd"
 brew "zellij"
@@ -64,6 +65,7 @@ brew "helm"
 brew "k9s"
 brew "talosctl"
 brew "operator-sdk"
+brew "kind"
 cask "openlens"
 
 # Cloud
@@ -74,7 +76,14 @@ brew "flyctl"
 brew "terraform"
 cask "gcloud-cli"
 
-# IDEs
-cask "visual-studio-code"
-cask "goland"
-cask "jetbrains-gateway"
+# Editors
+cask "zed"
+
+# Apps
+cask "claude"
+cask "brave-browser"
+cask "1password"
+
+# Recording
+brew "asciinema"
+brew "gifski"
