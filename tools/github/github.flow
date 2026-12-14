@@ -1,0 +1,72 @@
+description: GitHub issue helpers for the system repo, wrapping the gh CLI
+executables:
+    - description: Open a GitHub issue. Requires a title; body and label are optional.
+      exec:
+        args:
+            - envKey: TITLE
+              flag: title
+            - envKey: BODY
+              flag: body
+            - envKey: LABEL
+              flag: label
+            - default: jahvon/system
+              envKey: REPO
+              flag: repo
+        cmd: |
+            set -e
+            : "${TITLE:?--title is required}"
+            if [ -n "$LABEL" ]; then
+              gh issue create --repo "$REPO" --title "$TITLE" --body "$BODY" --label "$LABEL"
+            else
+              gh issue create --repo "$REPO" --title "$TITLE" --body "$BODY"
+            fi
+      name: issue
+      verb: create
+    - description: List issues in the repo, filtered by state (open, closed or all).
+      exec:
+        args:
+            - default: open
+              envKey: STATE
+              flag: state
+            - default: jahvon/system
+              envKey: REPO
+              flag: repo
+        cmd: gh issue list --repo "$REPO" --state "$STATE" --limit 50
+      name: issues
+      verb: list
+    - description: Show one issue by number, including its comments.
+      exec:
+        args:
+            - envKey: NUMBER
+              flag: number
+            - default: jahvon/system
+              envKey: REPO
+              flag: repo
+        cmd: |
+            set -e
+            : "${NUMBER:?--number is required}"
+            gh issue view "$NUMBER" --repo "$REPO" --comments
+      name: issue
+      verb: view
+    - description: Add a comment to an issue by number.
+      exec:
+        args:
+            - envKey: NUMBER
+              flag: number
+            - envKey: BODY
+              flag: body
+            - default: jahvon/system
+              envKey: REPO
+              flag: repo
+        cmd: |
+            set -e
+            : "${NUMBER:?--number is required}"
+            : "${BODY:?--body is required}"
+            gh issue comment "$NUMBER" --repo "$REPO" --body "$BODY"
+      name: comment
+      verb: add
+namespace: github
+tags:
+    - github
+    - issues
+visibility: public
