@@ -85,12 +85,15 @@ checkouts() {
 # The name Claude Code gives a server's tools: mcp__<name with anything but [A-Za-z0-9_-] as _>
 tool_prefix() { printf 'mcp__%s' "$(printf '%s' "$1" | sed 's/[^A-Za-z0-9_-]/_/g')"; }
 
-# MCP servers Claude Code loads in a checkout, minus the checkout's own .mcp.json and the allowed ones
+# MCP servers Claude Code loads in a checkout, minus the allowed ones and the repo's own: its .mcp.json and
+# the plugins its committed settings enable
 foreign_servers() {
-  local own
+  local own plugins
   own="$(jq -r '.mcpServers // {} | keys[]' "$1/.mcp.json" 2> /dev/null || true)"
+  plugins="$(jq -r '.enabledPlugins // {} | to_entries[] | select(.value) | .key | split("@")[0]' "$1/.claude/settings.json" 2> /dev/null || true)"
   (cd "$1" && claude mcp list 2> /dev/null) | sed -n 's/^\([^ ].*\): .* - .*$/\1/p' | while read -r name; do
     grep -qxF "$name" <<< "$own" && continue
+    case "$name" in plugin:*:*) p="${name#plugin:}"; grep -qxF "${p%%:*}" <<< "$plugins" && continue ;; esac
     for allowed in $CLAUDE_ALLOW_MCP; do [ "$name" = "$allowed" ] && continue 2; done
     printf '%s\n' "$name"
   done

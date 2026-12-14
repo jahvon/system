@@ -1,5 +1,14 @@
 # Sourced by tools/servers/bin/*. Expects SERVERS_DIR to be set to tools/servers.
 INVENTORY="$SERVERS_DIR/inventory.yaml"
+# Entries that must stay off this public repo (work repos, say) go in a local file, merged over it.
+# Lists are appended, so a local server entry can add workspaces.
+INVENTORY_LOCAL="${INVENTORY_LOCAL:-$HOME/.config/system/inventory.local.yaml}"
+if [ -f "$INVENTORY_LOCAL" ]; then
+    merged="${XDG_CACHE_HOME:-$HOME/.cache}/system/inventory.yaml"
+    mkdir -p "$(dirname "$merged")"
+    yq eval-all '. as $item ireduce ({}; . *+ $item)' "$INVENTORY" "$INVENTORY_LOCAL" > "$merged"
+    INVENTORY="$merged"
+fi
 OP_SSH_ITEM="homelab ssh"
 OP_ACCOUNT="my.1password.com"
 # The private key stays in 1Password. This public half tells ssh which agent key to use.
