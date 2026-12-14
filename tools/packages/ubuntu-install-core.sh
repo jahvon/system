@@ -34,6 +34,15 @@ sudo apt-get install -y \
   neovim \
   gh
 
+# Native libraries node-gyp packages build against (node-canvas needs cairo, pango and the image codecs)
+sudo apt-get install -y \
+  pkg-config \
+  libcairo2-dev \
+  libpango1.0-dev \
+  libjpeg-dev \
+  libgif-dev \
+  librsvg2-dev
+
 # Install yq (not available in standard apt repos)
 echo "Installing yq..."
 YQ_VERSION="v4.40.5"
