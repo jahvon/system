@@ -1,0 +1,20 @@
+name: checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  static:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
+        with:
+          install: false
+      - name: Install flow
+        run: |
+          ./tools/flow/install-flow.sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - run: ./tools/system/tests/static.sh
