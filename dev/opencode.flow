@@ -1,0 +1,25 @@
+# yaml-language-server: $schema=https://flowexec.io/schemas/flowfile_schema.json
+
+visibility: public
+tags: [opencode, ai]
+description: opencode CLI via mise
+
+executables:
+  - verb: install
+    name: opencode
+    description: |
+      Install the opencode CLI with mise, on macOS or Linux.
+
+      Writes ~/.config/mise/conf.d/opencode.toml instead of the shared global config, so opencode stays
+      opt-in per machine. `mise upgrade` (run by update system) keeps it current.
+    exec:
+      args:
+        - envKey: OPENCODE_VERSION
+          pos: 1
+          default: latest
+      cmd: |
+        set -e
+        mkdir -p "$HOME/.config/mise/conf.d"
+        printf '[tools]\nopencode = "%s"\n' "$OPENCODE_VERSION" > "$HOME/.config/mise/conf.d/opencode.toml"
+        mise install opencode
+        echo "[DONE] opencode $(mise exec -- opencode --version)"
