@@ -172,7 +172,7 @@ apply_gh() {
   [ -f "$GH_DIR/config.yml" ] || printf 'version: 1\ngit_protocol: ssh\n' > "$GH_DIR/config.yml"
   local who
   if ! who="$(GH_CONFIG_DIR="$GH_DIR" gh api user -q .login 2> /dev/null)"; then
-    log "  [NEXT] GH_CONFIG_DIR=$GH_DIR gh auth login --git-protocol ssh --skip-ssh-key -s admin:public_key   (as $GITHUB_LOGIN), then re-run"
+    log "  [NEXT] GH_CONFIG_DIR=$GH_DIR gh auth login -h github.com -p ssh -w -s admin:public_key   (as $GITHUB_LOGIN; skip the SSH key upload), then re-run"
     return
   fi
   [ "$who" = "$GITHUB_LOGIN" ] || { log "  [NEXT] $GH_DIR is logged in as $who, not $GITHUB_LOGIN; log in again"; return; }
