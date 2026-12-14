@@ -21,6 +21,7 @@ sudo apt-get install -y \
   tmux \
   zsh \
   git \
+  openssh-client \
   ca-certificates \
   build-essential
 
