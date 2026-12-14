@@ -1,0 +1,45 @@
+# yaml-language-server: $schema=https://flowexec.io/schemas/flowfile_schema.json
+
+visibility: public
+namespace: identity
+tags: [git, ssh, claude, identity]
+description: Separate identities (git, SSH, gh, Claude Code) scoped to a directory
+
+executables:
+  - verb: apply
+    name: profiles
+    description: |
+      Set up every profile in ~/.config/system/profiles/*.env (or the file given with --file).
+      Everything under the profile's root then uses its git name and email, its own SSH key from
+      1Password through a github-<profile> alias, and its own gh config. Claude Code there keeps the
+      checkouts' own .mcp.json servers, with claude.ai connectors and personal MCP servers turned off.
+      Safe to re-run; prints the manual steps still missing (SSH key, service account token, gh login).
+    exec:
+      args:
+        - flag: file
+          envKey: PROFILE_FILE
+          default: ""
+      cmd: '"$FLOW_DEFINITION_DIR/profile.sh" apply'
+
+  - verb: check
+    name: profiles
+    tags: [read-only]
+    description: |
+      Verify each profile is isolated: SSH, git email, remote rewrites, gh login and Claude settings
+      under its root, and that the personal identity still applies outside it. Exits non-zero on any failure.
+    exec:
+      args:
+        - flag: file
+          envKey: PROFILE_FILE
+          default: ""
+      cmd: '"$FLOW_DEFINITION_DIR/profile.sh" check'
+
+  - verb: remove
+    name: profiles
+    description: Undo apply for each profile. Leaves its gh config, service account token and checkouts in place.
+    exec:
+      args:
+        - flag: file
+          envKey: PROFILE_FILE
+          default: ""
+      cmd: '"$FLOW_DEFINITION_DIR/profile.sh" remove'

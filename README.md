@@ -58,6 +58,10 @@ flow scan mochi:history             # seed mochi's run history from local agent 
 flow install preferences:iterm      # Everforest iTerm profiles (shell, flow library, k9s)
 flow migrate flow:vault -- --target=op --to=<vault>   # copy a flow vault into 1Password/AWS SSM (dry run first)
 
+# Separate identities (e.g. a work GitHub account) scoped to a directory; see "Identity profiles"
+flow apply identity:profiles        # git, SSH alias, gh config, Claude settings for each profile root
+flow check identity:profiles        # verify nothing personal applies under the root, and vice versa
+
 # Worktrees (every repo under ~/workspaces and ~/dev; dry run unless --apply=true)
 flow list worktrees
 flow new worktree <name> -- --branch=feat/x    # run inside a repo; lands in .claude/worktrees/
@@ -79,3 +83,21 @@ flow open vscode
 flow open jetbrains:goland
 flow create daily
 ```
+
+## Identity profiles
+
+A profile gives every checkout under one directory its own identity. It is a file,
+`~/.config/system/profiles/<name>.env`, kept on each machine (format in `tools/profiles/profile.sh`).
+It holds no secrets but never goes in this repo. Under the profile's root:
+
+- git uses the profile's name and email (`includeIf gitdir`). The profile's GitHub owners are
+  rewritten to a `github-<profile>` SSH alias that offers only the profile's key, and no
+  credential helper applies there.
+- The SSH key stays in 1Password. On macOS the 1Password agent serves it. On Linux it is read with
+  the profile's own service account token, kept at `~/.config/op/<profile>-service-account-token`.
+- `gh` uses `~/.config/gh-<profile>`, through a zsh hook for shells and Claude settings for agents.
+- Claude Code keeps the checkout's own `.mcp.json` servers, turns off claude.ai connectors, and
+  denies every other MCP server unless the profile allows it. Worktrees inherit these settings
+  from their main checkout.
+
+`flow update system` re-applies profiles. `apply` prints any manual step still missing.
