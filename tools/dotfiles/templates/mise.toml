@@ -1,7 +1,7 @@
 # Global tool versions. Repos override with their own mise.toml / .tool-versions.
 # yarn and pnpm come from each repo's packageManager field via corepack (MISE_NODE_COREPACK in .zshenv).
 [tools]
-node = "26"
+node = "24"
 go = "1.27"
 ruby = "4"
 

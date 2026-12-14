@@ -3,7 +3,7 @@
 
 FROM debian:trixie-slim AS base
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends bash ca-certificates curl git gnupg jq make openssh-client unzip xz-utils \
+    && apt-get install -y --no-install-recommends bash ca-certificates curl git gnupg jq libatomic1 make openssh-client unzip xz-utils \
     && rm -rf /var/lib/apt/lists/*
 ENV MISE_DATA_DIR=/opt/mise \
     MISE_CONFIG_DIR=/etc/mise \
