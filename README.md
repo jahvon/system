@@ -52,6 +52,7 @@ flow build containers:images        # images for Mochi's container profiles; ver
 flow apply containers:profiles      # save the go/node/terraform/aws/dev profiles in Mochi
 flow run bootstrap:ubuntu-server    # Linux server setup from an existing checkout
 flow install rust                   # opt-in Rust toolchain via mise
+flow install opencode               # opt-in opencode CLI via mise
 flow install claude:setup           # Claude Code + agent-framework (CLAUDE.md, settings, plugins)
 flow apply claude:repo-plugins      # workspace plugins scoped to their target repos' checkouts (check/remove too)
 flow scan mochi:history             # seed mochi's run history from local agent history: scan, import, check, remove
@@ -75,7 +76,7 @@ flow setup disk                     # macOS launchd agents for both
 
 # Go
 flow build go:module                # also test/lint go:module; run from the module directory
-flow install go:tools               # mockgen, dlv
+flow install go:tools               # gopls, dlv, mockgen, linters, codegen
 flow template generate <name> --template module   # new Go module scaffold
 
 # Editors and notes

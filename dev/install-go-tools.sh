@@ -1,7 +1,7 @@
 #!/bin/sh
 
 # f:verb=install f:name=tools
-# f:desc=Install Go developer tools (mockgen, dlv); Go itself comes from mise
+# f:desc=Install Go developer tools (gopls, dlv, mockgen, linters, codegen); Go itself comes from mise
 
 set -e
 
@@ -11,10 +11,21 @@ if ! command -v go > /dev/null; then
 fi
 echo "Using $(go version)"
 
-echo "Installing mockgen..."
-go install go.uber.org/mock/mockgen@latest
+# Project-pinned tools (ginkgo, golangci-lint) stay out: repos pin those themselves or via Homebrew.
+for pkg in \
+  golang.org/x/tools/gopls \
+  github.com/go-delve/delve/cmd/dlv \
+  go.uber.org/mock/mockgen \
+  honnef.co/go/tools/cmd/staticcheck \
+  golang.org/x/vuln/cmd/govulncheck \
+  github.com/google/yamlfmt/cmd/yamlfmt \
+  github.com/spf13/cobra-cli \
+  github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen \
+  github.com/atombender/go-jsonschema \
+  github.com/google/ko
+do
+  echo "Installing ${pkg##*/}..."
+  go install "$pkg@latest"
+done
 
-echo "Installing dlv..."
-go install github.com/go-delve/delve/cmd/dlv@latest
-
-echo "[DONE] Go tools installed to $(go env GOBIN)"
+echo "[DONE] Go tools installed to $(go env GOPATH)/bin"
