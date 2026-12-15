@@ -23,6 +23,11 @@ upgradable=$(apt list --upgradable 2>/dev/null | tail -n +2)
 echo "pending=$(printf '%s' "$upgradable" | grep -c . || true)"
 echo "pending_security=$(printf '%s\n' "$upgradable" | grep -c -- '-security' || true)"
 
+# A process that has held apt's lock for over an hour (a release upgrader waiting on a dialog) blocks every update.
+holder=$(ps -eo pid=,etimes=,args= 2>/dev/null | awk '$2 > 3600 && /ubuntu-release-upgrader|unattended-upgrade|apt-get|aptitude|dpkg/ && !/awk|unattended-upgrade-shutdown/ { $2 = ""; print; exit }' | cut -c1-120)
+echo "stuck_apt_process=$holder"
+echo "release_prompt=$(sed -n 's/^Prompt=//p' /etc/update-manager/release-upgrades 2>/dev/null)"
+
 auto=$(apt-config dump 2>/dev/null | sed -n 's/^APT::Periodic::Unattended-Upgrade "\(.*\)";/\1/p')
 echo "unattended=${auto:-0}"
 log=/var/log/unattended-upgrades/unattended-upgrades.log
