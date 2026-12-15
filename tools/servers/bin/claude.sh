@@ -131,6 +131,8 @@ mkdir -p "\$HOME/.config/systemd/user"
 units=
 while [ \$# -ge 4 ]; do
 ws=\$1 checkout=\$(expand "\$2") unit=claude-\$1 mode=\$4
+# Bypass sessions are named <host>-bypass-… so they stand apart from auto ones in the session list.
+prefix=\$(hostname); [ "\$mode" = bypassPermissions ] && prefix="\$prefix-bypass"
 cat > "\$HOME/.config/systemd/user/\$unit.service" <<UNIT
 [Unit]
 Description=Claude Code Remote Control server for \$ws
@@ -139,7 +141,7 @@ Description=Claude Code Remote Control server for \$ws
 Type=oneshot
 RemainAfterExit=yes
 Environment=PATH=\$HOME/.local/bin:\$HOME/.local/share/mise/shims:/usr/local/bin:/usr/bin:/bin
-ExecStart=/usr/bin/tmux new-session -d -s \$unit -c \$checkout "zsh -lc 'until curl -s -o /dev/null -m 5 https://claude.ai; do sleep 5; done; while true; do claude remote-control --name \$ws --spawn worktree --capacity 8 --no-create-session-in-dir --permission-mode \$mode; sleep 5; done'"
+ExecStart=/usr/bin/tmux new-session -d -s \$unit -c \$checkout "zsh -lc 'until curl -s -o /dev/null -m 5 https://claude.ai; do sleep 5; done; while true; do claude remote-control --name \$ws --remote-control-session-name-prefix \$prefix --spawn worktree --capacity 8 --no-create-session-in-dir --permission-mode \$mode; sleep 5; done'"
 ExecStop=/usr/bin/tmux kill-session -t \$unit
 
 [Install]
