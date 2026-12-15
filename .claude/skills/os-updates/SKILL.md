@@ -18,6 +18,12 @@ flow check server:updates devbox
 Read-only. It exits 1 and prints `[WARN]` lines when a server needs attention. `pending_security`
 is the number to drive to zero. Unattended upgrades install security fixes daily, but only while the
 sources are healthy: `unattended_last_install: never`, or a date long past, means they've stopped working.
+When package lists are stale, the pending counts are unknown, not zero. A `stuck_apt_process` (such as a
+desktop release upgrader waiting on a dialog nobody can see) holds apt's lock until it exits. Have the
+user cancel it from the desktop (`flow open devbox:desktop`), which also restores the sources it rewrote.
+
+Servers should never offer release upgrades on their own. If the check flags `Prompt`, the user runs:
+`ssh -t <server> "sudo sed -i 's/^Prompt=.*/Prompt=never/' /etc/update-manager/release-upgrades"`.
 
 ## 2. Fix sources first
 

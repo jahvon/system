@@ -16,9 +16,14 @@ flag() { echo "[WARN] $1"; warn=1; }
 [ -z "$(get foreign_suites)" ] || flag "sources list other releases ($(get foreign_suites)); a release upgrade likely stopped halfway. Restore the *.distUpgrade backups before upgrading"
 [ -z "$(get leftover_files)" ] || flag "leftover upgrade files in sources.list.d: $(get leftover_files)"
 [ -z "$(get disabled_sources)" ] || flag "disabled sources get no updates: $(get disabled_sources)"
-[ "$(get lists_age_days)" -le 2 ] 2>/dev/null || flag "package lists are $(get lists_age_days) days old; apt update isn't running"
+[ -z "$(get stuck_apt_process)" ] || flag "a long-running apt process may hold the lock: $(get stuck_apt_process)"
+if [ "$(get lists_age_days)" -le 2 ] 2>/dev/null; then fresh=true; else
+    fresh=false
+    flag "package lists are $(get lists_age_days) days old, so pending counts are unknown; apt update isn't running"
+fi
+[ "$(get release_prompt)" = never ] || flag "release upgrades are offered (Prompt=$(get release_prompt)); servers should set Prompt=never and upgrade releases deliberately"
 [ "$(get unattended)" = 1 ] || flag "unattended security upgrades are off"
-[ "$(get pending_security)" = 0 ] || flag "$(get pending_security) security updates pending"
+[ "$fresh" = false ] || [ "$(get pending_security)" = 0 ] || flag "$(get pending_security) security updates pending"
 [ "$(get reboot_required)" = no ] || flag "reboot required for: $(get reboot_packages)"
 [ "$(get kernel_running)" = "$(get kernel_newest)" ] || flag "running kernel $(get kernel_running), newest installed $(get kernel_newest)"
 [ "$warn" = 0 ] && echo "[OK] $name is up to date"
