@@ -23,6 +23,7 @@ Outside the system repo, qualify refs as `system/…` (`flow show system/server:
 | Open a shell (humans) | `flow connect server:shell devbox` |
 | One-click equivalents | `flow check devbox:status`, `flow connect devbox:shell`, same for `workbox` |
 | Pull the latest repos and workspaces | `flow update server:repos devbox`; see the `fresh-repos` skill |
+| Pending OS/security updates and stalled upgrades | `flow check server:updates devbox`; see the `os-updates` skill |
 | Match a server's flow to this machine's | `flow update server:flow devbox` |
 | Update Mochi on a server to the latest release | `flow update server:mochi devbox` |
 | Install the Mochi CLI on a server (no desktop app or license) | `flow install server:mochi workbox` |

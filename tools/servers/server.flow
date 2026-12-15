@@ -32,6 +32,20 @@ executables:
           required: true
       cmd: ./bin/status.sh "$SERVER"
 
+  - verb: check
+    name: updates
+    description: |
+      Report a server's pending OS updates and anything stopping them: security updates waiting, sources left on another
+      release or disabled by a stopped release upgrade, stale package lists, unattended upgrades not installing, a
+      pending reboot, or a newer kernel not yet running. Read-only. Exits 1 when the server needs attention.
+    exec:
+      dir: //tools/servers
+      args:
+        - pos: 1
+          envKey: SERVER
+          required: true
+      cmd: ./bin/updates.sh "$SERVER"
+
   - verb: connect
     name: shell
     description: |
