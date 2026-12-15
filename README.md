@@ -53,6 +53,7 @@ flow apply containers:profiles      # save the go/node/terraform/aws/dev profile
 flow run bootstrap:ubuntu-server    # Linux server setup from an existing checkout
 flow install rust                   # opt-in Rust toolchain via mise
 flow install opencode               # opt-in opencode CLI via mise
+flow publish github:action-release  # in an action repo: release vX.Y.Z and move v1 (--dry-run first)
 flow install claude:setup           # Claude Code + agent-framework (CLAUDE.md, settings, plugins)
 flow apply claude:repo-plugins      # workspace plugins scoped to their target repos' checkouts (check/remove too)
 flow scan mochi:history             # seed mochi's run history from local agent history: scan, import, check, remove
