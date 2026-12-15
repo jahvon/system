@@ -1,0 +1,26 @@
+# yaml-language-server: $schema=https://flowexec.io/schemas/flowfile_schema.json
+
+visibility: public
+namespace: system
+tags: [test]
+description: Checks for the system setup itself
+
+executables:
+  - verb: test
+    name: static
+    description: |
+      Fast checks that need no container: every flowfile validates against the schema, every shell script
+      parses, and the Brewfile and global mise.toml parse. CI runs this on every PR.
+    exec:
+      dir: //
+      cmd: ./tools/system/tests/static.sh
+
+  - verb: test
+    name: ubuntu
+    description: |
+      Bootstrap a fresh Ubuntu 24.04 container (the devbox release) with the ubuntu-server target from this
+      checkout, uncommitted changes included, then run check system:shell and confirm node, pnpm, go and
+      ruby work. Takes several minutes; run it before merging changes to bootstrap, packages or dotfiles.
+    exec:
+      dir: //
+      cmd: ./tools/system/tests/ubuntu/run.sh
