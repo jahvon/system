@@ -188,8 +188,9 @@ executables:
     description: |
       Prepare a server's Remote Control servers: `flow install server:claude devbox [workspace]`, one per workspace in
       its registry entry, all of them by default. Clones each checkout under ~/workspaces, sets the permission mode to
-      default, updates agent-framework and system skills, trusts every repo under ~/workspaces, approves the flow MCP
-      server, and enables and starts a boot service per workspace. Briefly restarts every running server.
+      auto, updates agent-framework and system skills, trusts every repo under ~/workspaces, approves the flow MCP
+      server, and enables and starts a boot service per workspace. Workspaces in the entry's claudeBypass list also
+      get a <ws>-bypass server in bypassPermissions mode. Briefly restarts every running server.
       Changes the server. Safe to re-run. Remote Control needs a full /login there.
     exec:
       dir: //tools/servers

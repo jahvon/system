@@ -129,6 +129,8 @@ alias f="flow"
 alias lib="flow browse"
 alias devflow="$FLOWEXEC/flow/.bin/flow"
 alias devmochi="$FLOWEXEC/mochi/bin/mochi"
+# Claude starts in auto mode; claudeb also puts bypass mode in the shift+tab cycle without starting in it.
+alias claudeb="claude --allow-dangerously-skip-permissions"
 compdef _flow f devflow 2>/dev/null
 compdef _mochi devmochi 2>/dev/null
 

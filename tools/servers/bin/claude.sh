@@ -2,6 +2,8 @@
 # Sets up and runs persistent Remote Control servers on a server, one per workspace in its registry entry.
 # Each is a systemd user service running tmux, so it starts at boot and survives disconnects. New
 # sessions can be started on it, each in its own worktree, from the desktop app, claude.ai, or mobile.
+# Servers run in auto mode. Workspaces in the server's claudeBypass list also get a <ws>-bypass server,
+# because Remote Control sessions can't be switched into bypass from the app.
 # Without a workspace, acts on all of them; connect takes the first.
 #   usage: claude.sh <install|start|status|connect|stop> <server> [workspace]
 set -eu
@@ -12,6 +14,7 @@ action="${1:-}"
 name=$(reg_require_server "${2:-}")
 
 workspaces() { N="$name" yq -r '(.servers[env(N)].workspaces // [])[]' "$INVENTORY"; }
+bypassed() { N="$name" yq -r '(.servers[env(N)].claudeBypass // [])[]' "$INVENTORY"; }
 git_for() { W="$1" yq -r '.workspaces[env(W)].git' "$INVENTORY"; }
 # The registry's checkout, else ~/workspaces/<host>/<owner>/<repo> from the git URL. ~ is left for the server.
 checkout_for() {
@@ -26,6 +29,16 @@ if [ -n "${3:-}" ]; then
 else
     targets=$(workspaces)
 fi
+for ws in $(bypassed); do
+    workspaces | grep -qxF "$ws" || { echo "claudeBypass lists '$ws', which isn't one of $name's workspaces" >&2; exit 2; }
+done
+# Unit suffixes: claude-<ws> for every target, plus claude-<ws>-bypass for bypassed ones.
+units() {
+    for ws in $targets; do
+        echo "$ws"
+        if bypassed | grep -qxF "$ws"; then echo "$ws-bypass"; fi
+    done
+}
 
 # Remote snippets run under sh, so zsh's special variables don't apply.
 remote() { ssh -o BatchMode=yes -o ConnectTimeout=8 "$name" 'sh -s' -- "$@"; }
@@ -33,14 +46,22 @@ preamble='set -eu; export PATH="$HOME/.local/bin:/usr/local/bin:$PATH" XDG_RUNTI
 
 case "$action" in
     install)
+        all=false; [ -z "${3:-}" ] && all=true
         set --
-        for ws in $targets; do set -- "$@" "$ws" "$(checkout_for "$ws")" "$(git_for "$ws")"; done
-        remote "$@" <<EOF
+        for u in $(units); do
+            ws=${u%-bypass}
+            mode=auto; [ "$u" = "$ws" ] || mode=bypassPermissions
+            set -- "$@" "$u" "$(checkout_for "$ws")" "$(git_for "$ws")" "$mode"
+        done
+        remote "$all" "$@" <<EOF
 $preamble
-# Arguments come in threes: workspace, checkout, git URL.
+# First whether every workspace is being installed, then fours: unit suffix, checkout, git URL, permission mode.
 expand() { printf '%s' "\$1" | sed "s|^~|\$HOME|"; }
+all=\$1; shift
 args="\$*"
-while [ \$# -ge 3 ]; do
+bypass=false
+while [ \$# -ge 4 ]; do
+    [ "\$4" = bypassPermissions ] && bypass=true
     checkout=\$(expand "\$2")
     if [ -d "\$checkout/.git" ]; then
         echo "[OK] \$1 checkout at \$checkout"
@@ -51,24 +72,26 @@ while [ \$# -ge 3 ]; do
         GIT_TERMINAL_PROMPT=0 git clone -q "\$3" "\$checkout"
         echo "[DONE] cloned \$3"
     fi
-    shift 3
+    shift 4
 done
 set -- \$args
 
-# Servers run the cluster, so sessions ask before risky actions rather than using auto mode. Ad hoc flow
-# commands are denied, through flow or mochi, because project settings pre-approve them, which would bypass those prompts.
+# Auto mode by default. Ad hoc flow commands are denied, through flow or mochi, because project settings
+# pre-approve them; deny rules still hold in bypass. Bypass servers run unattended, so the dialog that
+# confirms bypass mode is pre-accepted on servers that have them.
 # With mochi installed, agent-framework hides the project flow server in favor of mochi's, so only approve it without mochi.
 overlay="\$HOME/.claude/settings.overlay.json"
 [ -f "\$overlay" ] || echo '{}' > "\$overlay"
 mochi=false
 { command -v mochi || [ -x "\$HOME/.mochi/bin/mochi" ]; } >/dev/null 2>&1 && mochi=true
 tmp=\$(mktemp)
-jq --argjson mochi "\$mochi" '.permissions.defaultMode = "default"
+jq --argjson mochi "\$mochi" --argjson bypass "\$bypass" '.permissions.defaultMode = "auto"
+    | if \$bypass then .skipDangerousModePermissionPrompt = true else . end
     | .permissions.deny = (((.permissions.deny // []) + [("flow", "mochi") as \$s | "run_command", "run_python", "run_executable" | "mcp__\(\$s)__\(.)"]) | unique)
     | if \$mochi then .enabledMcpjsonServers = ((.enabledMcpjsonServers // []) - ["flow"])
       else .enabledMcpjsonServers = (((.enabledMcpjsonServers // []) + ["flow"]) | unique) end' \
     "\$overlay" > "\$tmp" && mv "\$tmp" "\$overlay"
-echo "[DONE] permission mode: default, ad hoc flow and mochi commands denied, \$([ "\$mochi" = true ] && echo 'mochi MCP in use' || echo 'flow MCP approved')"
+echo "[DONE] permission mode: auto\$([ "\$bypass" = true ] && echo ', bypass servers allowed'), ad hoc flow and mochi commands denied, \$([ "\$mochi" = true ] && echo 'mochi MCP in use' || echo 'flow MCP approved')"
 
 af=\$(flow workspace list -o json | jq -r '.workspaces[] | select(.name == "agent-framework") | .path')
 if [ -n "\$af" ]; then
@@ -106,8 +129,8 @@ rm -f "\$tmp"
 # No session is pre-created, so idle servers don't each hold a Claude process.
 mkdir -p "\$HOME/.config/systemd/user"
 units=
-while [ \$# -ge 3 ]; do
-ws=\$1 checkout=\$(expand "\$2") unit=claude-\$1
+while [ \$# -ge 4 ]; do
+ws=\$1 checkout=\$(expand "\$2") unit=claude-\$1 mode=\$4
 cat > "\$HOME/.config/systemd/user/\$unit.service" <<UNIT
 [Unit]
 Description=Claude Code Remote Control server for \$ws
@@ -116,25 +139,36 @@ Description=Claude Code Remote Control server for \$ws
 Type=oneshot
 RemainAfterExit=yes
 Environment=PATH=\$HOME/.local/bin:\$HOME/.local/share/mise/shims:/usr/local/bin:/usr/bin:/bin
-ExecStart=/usr/bin/tmux new-session -d -s \$unit -c \$checkout "zsh -lc 'until curl -s -o /dev/null -m 5 https://claude.ai; do sleep 5; done; while true; do claude remote-control --name \$ws --spawn worktree --capacity 8 --no-create-session-in-dir --permission-mode default; sleep 5; done'"
+ExecStart=/usr/bin/tmux new-session -d -s \$unit -c \$checkout "zsh -lc 'until curl -s -o /dev/null -m 5 https://claude.ai; do sleep 5; done; while true; do claude remote-control --name \$ws --spawn worktree --capacity 8 --no-create-session-in-dir --permission-mode \$mode; sleep 5; done'"
 ExecStop=/usr/bin/tmux kill-session -t \$unit
 
 [Install]
 WantedBy=default.target
 UNIT
 units="\$units \$unit.service"
-shift 3
+shift 4
 done
+# A workspace taken off claudeBypass loses its bypass server.
+if [ "\$all" = true ]; then
+    for f in "\$HOME"/.config/systemd/user/claude-*-bypass.service; do
+        [ -f "\$f" ] || continue
+        case " \$units " in *" \$(basename "\$f") "*) continue ;; esac
+        systemctl --user disable --now "\$(basename "\$f")" 2>/dev/null || true
+        rm -f "\$f"
+        running=\$(printf '%s\n' \$running | grep -vxF "\$(basename "\$f")" || true)
+        echo "[DONE] removed \$(basename "\$f" .service)"
+    done
+fi
 systemctl --user daemon-reload
 systemctl --user enable \$units 2>&1 | grep -v '^Created symlink' || true
 # Start what was installed, and restart what was stopped for the trust edit.
 systemctl --user start \$units \$running
 echo "[DONE] running:\$units \$running (start at boot; linger: \$(loginctl show-user "\$(id -un)" -p Linger --value))"
-jq -c '{defaultMode: .permissions.defaultMode, attribution: .attribution}' "\$HOME/.claude/settings.json"
+jq -c '{defaultMode: .permissions.defaultMode, skipDangerousModePermissionPrompt, attribution: .attribution}' "\$HOME/.claude/settings.json"
 EOF
         ;;
     start)
-        remote $targets <<EOF
+        remote $(units) <<EOF
 $preamble
 for ws in "\$@"; do
     unit=claude-\$ws
@@ -149,7 +183,7 @@ done
 EOF
         ;;
     status)
-        remote $targets <<EOF
+        remote $(units) <<EOF
 $preamble
 down=0
 for ws in "\$@"; do
@@ -169,7 +203,7 @@ EOF
         open_interactive "ssh -t $name tmux attach -t claude-$(printf '%s\n' $targets | head -1)"
         ;;
     stop)
-        remote $targets <<EOF
+        remote $(units) <<EOF
 $preamble
 for ws in "\$@"; do
     systemctl --user stop "claude-\$ws.service" && echo "[DONE] stopped claude-\$ws. It starts again at the next boot."
