@@ -3,7 +3,8 @@
 # Each is a systemd user service running tmux, so it starts at boot and survives disconnects. New
 # sessions can be started on it, each in its own worktree, from the desktop app, claude.ai, or mobile.
 # Servers run in auto mode. Workspaces in the server's claudeBypass list also get a <ws>-bypass server,
-# because Remote Control sessions can't be switched into bypass from the app.
+# because Remote Control sessions can't be switched into bypass from the app. Remote Control serves a folder
+# only once, so a bypass server runs from its own worktree, ~/workspaces/.bypass/<ws>, detached at origin's default branch.
 # Without a workspace, acts on all of them; connect takes the first.
 #   usage: claude.sh <install|start|status|connect|stop> <server> [workspace]
 set -eu
@@ -57,6 +58,8 @@ case "$action" in
 $preamble
 # First whether every workspace is being installed, then fours: unit suffix, checkout, git URL, permission mode.
 expand() { printf '%s' "\$1" | sed "s|^~|\$HOME|"; }
+# Where a unit runs: the checkout, or for a bypass unit its worktree.
+dir_for() { case "\$1" in *-bypass) echo "\$HOME/workspaces/.bypass/\${1%-bypass}" ;; *) expand "\$2" ;; esac; }
 all=\$1; shift
 args="\$*"
 bypass=false
@@ -71,6 +74,20 @@ while [ \$# -ge 4 ]; do
     else
         GIT_TERMINAL_PROMPT=0 git clone -q "\$3" "\$checkout"
         echo "[DONE] cloned \$3"
+    fi
+    if [ "\$4" = bypassPermissions ]; then
+        wt=\$(dir_for "\$1")
+        default=\$(git -C "\$checkout" symbolic-ref --short -q refs/remotes/origin/HEAD || echo origin/main)
+        if [ ! -e "\$wt/.git" ]; then
+            mkdir -p "\$(dirname "\$wt")"
+            git -C "\$checkout" worktree add -q --detach "\$wt" "\$default"
+            echo "[DONE] \$1 worktree at \$wt"
+        elif [ -z "\$(git -C "\$wt" status --porcelain --untracked-files=no)" ]; then
+            git -C "\$wt" checkout -q --detach "\$default"
+            echo "[OK] \$1 worktree at \$wt, now \$(git -C "\$wt" log --oneline -1 | cut -c1-50)"
+        else
+            echo "[WARN] \$1 worktree has local changes; left at \$(git -C "\$wt" log --oneline -1 | cut -c1-50)"
+        fi
     fi
     shift 4
 done
@@ -115,9 +132,11 @@ echo "[DONE] linked system skills"
 running=\$(systemctl --user list-units --plain --no-legend --state=active 'claude-*.service' | cut -d' ' -f1)
 for unit in \$running; do systemctl --user stop "\$unit"; done
 tmux ls -F '#S' 2>/dev/null | grep '^claude-' | xargs -r -n1 tmux kill-session -t
+for sock in /tmp/tmux-\$(id -u)/claude-*; do [ -S "\$sock" ] && tmux -L "\$(basename "\$sock")" kill-server 2>/dev/null; done
 sleep 1
 cp -p "\$HOME/.claude.json" "\$HOME/.claude.json.bak-trust"
-find "\$HOME/workspaces" -maxdepth 6 -type d -name .git -prune 2>/dev/null | sed 's|/.git\$||' | jq -R . | jq -s . > "\$tmp"
+{ find "\$HOME/workspaces" -maxdepth 6 -type d -name .git -prune 2>/dev/null | sed 's|/.git\$||'
+  find "\$HOME/workspaces/.bypass" -mindepth 1 -maxdepth 1 -type d 2>/dev/null; } | jq -R . | jq -s . > "\$tmp"
 jq --slurpfile dirs "\$tmp" 'reduce \$dirs[0][] as \$d (.; .projects[\$d].hasTrustDialogAccepted = true)' "\$HOME/.claude.json" > "\$tmp.new"
 mv "\$tmp.new" "\$HOME/.claude.json"
 chmod 600 "\$HOME/.claude.json"
@@ -127,10 +146,12 @@ rm -f "\$tmp"
 # Waits for claude.ai first, because Remote Control doesn't retry if the network isn't up when Claude starts.
 # Restarts the server if it exits; it gives up after about 10 minutes offline.
 # No session is pre-created, so idle servers don't each hold a Claude process.
+# Each unit has its own tmux server (-L <unit>), so one crashing can't take the others down, and systemd
+# tracks it and restarts it if it dies.
 mkdir -p "\$HOME/.config/systemd/user"
 units=
 while [ \$# -ge 4 ]; do
-ws=\$1 checkout=\$(expand "\$2") unit=claude-\$1 mode=\$4
+ws=\${1%-bypass} dir=\$(dir_for "\$1" "\$2") unit=claude-\$1 mode=\$4
 # Bypass sessions are named <host>-bypass-… so they stand apart from auto ones in the session list.
 prefix=\$(hostname); [ "\$mode" = bypassPermissions ] && prefix="\$prefix-bypass"
 cat > "\$HOME/.config/systemd/user/\$unit.service" <<UNIT
@@ -138,11 +159,12 @@ cat > "\$HOME/.config/systemd/user/\$unit.service" <<UNIT
 Description=Claude Code Remote Control server for \$ws
 
 [Service]
-Type=oneshot
-RemainAfterExit=yes
+Type=forking
+Restart=on-failure
+RestartSec=10
 Environment=PATH=\$HOME/.local/bin:\$HOME/.local/share/mise/shims:/usr/local/bin:/usr/bin:/bin
-ExecStart=/usr/bin/tmux new-session -d -s \$unit -c \$checkout "zsh -lc 'until curl -s -o /dev/null -m 5 https://claude.ai; do sleep 5; done; while true; do claude remote-control --name \$ws --remote-control-session-name-prefix \$prefix --spawn worktree --capacity 8 --no-create-session-in-dir --permission-mode \$mode; sleep 5; done'"
-ExecStop=/usr/bin/tmux kill-session -t \$unit
+ExecStart=/usr/bin/tmux -L \$unit new-session -d -s \$unit -c \$dir "zsh -lc 'until curl -s -o /dev/null -m 5 https://claude.ai; do sleep 5; done; while true; do claude remote-control --name \$1 --remote-control-session-name-prefix \$prefix --spawn worktree --capacity 8 --no-create-session-in-dir --permission-mode \$mode; sleep 5; done'"
+ExecStop=/usr/bin/tmux -L \$unit kill-server
 
 [Install]
 WantedBy=default.target
@@ -191,18 +213,18 @@ down=0
 for ws in "\$@"; do
     unit=claude-\$ws
     echo "== \$unit service: \$(systemctl --user is-active "\$unit.service" 2>&1 || true) enabled: \$(systemctl --user is-enabled "\$unit.service" 2>&1 || true)"
-    if ! tmux has-session -t "\$unit" 2>/dev/null; then
+    if ! tmux -L "\$unit" has-session -t "\$unit" 2>/dev/null; then
         echo "\$unit is not running"
         down=1
         continue
     fi
-    tmux capture-pane -p -t "\$unit" | grep -v '^ *\$' | tail -6
+    tmux -L "\$unit" capture-pane -p -t "\$unit" | grep -v '^ *\$' | tail -6
 done
 exit \$down
 EOF
         ;;
     connect)
-        open_interactive "ssh -t $name tmux attach -t claude-$(printf '%s\n' $targets | head -1)"
+        open_interactive "ssh -t $name tmux -L claude-$(printf '%s\n' $targets | head -1) attach"
         ;;
     stop)
         remote $(units) <<EOF

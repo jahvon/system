@@ -38,6 +38,21 @@ for git_dir in "$HOME"/workspaces/*/*/*/.git; do
     fi
 done
 
+# Bypass Remote Control servers run from detached worktrees; move clean ones to the fetched default branch.
+for wt in "$HOME"/workspaces/.bypass/*/; do
+    [ -e "$wt.git" ] || continue
+    label=".bypass/$(basename "$wt")"
+    default=$(git -C "$wt" symbolic-ref --short -q refs/remotes/origin/HEAD || echo origin/main)
+    if [ -n "$(git -C "$wt" status --porcelain --untracked-files=no)" ]; then
+        echo "[SKIP] $label: local changes"
+    elif git -C "$wt" checkout -q --detach "$default" 2>/dev/null; then
+        echo "[OK]   $label: at $(git -C "$wt" log --oneline -1 | cut -c1-50)"
+    else
+        echo "[FAIL] $label: couldn't move to $default"
+        failed=1
+    fi
+done
+
 if command -v flow >/dev/null 2>&1; then
     # Workspaces registered from git live in flow's cache, not under ~/workspaces.
     if flow sync --git >/dev/null 2>&1; then
