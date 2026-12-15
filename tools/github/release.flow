@@ -1,0 +1,29 @@
+# yaml-language-server: $schema=https://flowexec.io/schemas/flowfile_schema.json
+
+visibility: public
+namespace: github
+tags: [github, release]
+description: Release helpers for GitHub repos, wrapping git and the gh CLI
+
+executables:
+  - verb: publish
+    name: action-release
+    description: |
+      Release the GitHub Action in the current repo: create the vX.Y.Z release on origin/main with
+      generated notes, then move the major tag (v1) to it so `@v1` users get it. With no version it
+      releases the patch after the latest release. Safe to re-run: if the release already exists at
+      that commit it only moves the major tag. Run from the action's checkout; try --dry-run first.
+    exec:
+      dir: ./
+      args:
+        - flag: version
+          envKey: VERSION
+          default: ""
+        - flag: ref
+          envKey: REF
+          default: origin/main
+        - flag: dry-run
+          envKey: DRY_RUN
+          type: bool
+          default: "false"
+      cmd: "$FLOW_DEFINITION_DIR/release-action.sh"
