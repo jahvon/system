@@ -180,7 +180,7 @@ cmd_list() {
 }
 
 cmd_clean() {
-  local repo wt branch merged removed=0 kept=0 stale=0
+  local repo wt branch merged closed removed=0 kept=0 stale=0
   dry && log "dry run: nothing will change (rerun: flow clean system/worktrees -- --apply=true)"
   while read -r repo; do
     local name pruned
@@ -202,7 +202,14 @@ cmd_clean() {
         log "  keep ${wt##*/} ($name): no commits yet"; kept=$((kept + 1)); continue
       fi
       if ! merged="$(merged_reason "$repo" "$branch")"; then
-        log "  keep ${wt##*/} ($name): $branch not merged"; kept=$((kept + 1)); continue
+        closed="$(cd "$repo" && gh pr list --head "$branch" --state closed --json number,mergedAt \
+          --jq '[.[] | select(.mergedAt == null)][0].number // empty' 2>/dev/null || true)"
+        if [ -n "$closed" ]; then
+          log "  keep ${wt##*/} ($name): PR #$closed closed without merging; if the work is abandoned, ask before removing it"
+        else
+          log "  keep ${wt##*/} ($name): $branch not merged"
+        fi
+        kept=$((kept + 1)); continue
       fi
       log "$name: remove ${wt##*/} [$branch, $merged]"
       fold_settings "$wt/$LOCAL_SETTINGS" "$repo/$LOCAL_SETTINGS" "$name main checkout"
