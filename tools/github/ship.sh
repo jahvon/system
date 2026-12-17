@@ -119,6 +119,7 @@ checks() {
 
 deadline=$(($(date +%s) + ${TIMEOUT:-30} * 60))
 none_since=$(date +%s)
+workflows=$(gh api "repos/$repo/actions/workflows" -q .total_count)
 while :; do
   out=$(checks)
   head=$(echo "$out" | head -n 1)
@@ -149,8 +150,10 @@ while :; do
     else
       greens=0
     fi
-  elif [ "$head" = "$sha" ] && [ $(($(date +%s) - none_since)) -ge 180 ]; then
-    die "no checks reported on $url after 3 minutes; CI can't vouch for this commit"
+  elif [ "$head" = "$sha" ] && { [ "$workflows" = 0 ] || [ $(($(date +%s) - none_since)) -ge 180 ]; }; then
+    # Without --merge a missing CI is worth knowing, not a failure: the PR is open
+    [ "${MERGE:-false}" = "true" ] || { echo "[DONE] $url is open; no CI ran on this commit"; exit 0; }
+    die "no checks reported on $url$([ "$workflows" = 0 ] && echo " (the repo has no workflows)"); CI can't vouch for this commit"
   fi
   [ "$(date +%s)" -lt "$deadline" ] || { echo "[PENDING] CI still running on $url after ${TIMEOUT:-30}m" >&2; exit 4; }
   sleep 15
