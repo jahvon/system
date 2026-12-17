@@ -93,8 +93,8 @@ if [ -z "$pr" ]; then
   pr=$(gh pr list -R "$repo" --head "$branch" --state open --json number -q '.[0].number')
   say "opened draft PR #$pr"
 else
-  [ -z "${TITLE:-}" ] || gh pr edit "$pr" -R "$repo" --title "$TITLE" > /dev/null
-  [ -z "${BODY_FILE:-}" ] || gh pr edit "$pr" -R "$repo" --body-file "$BODY_FILE" > /dev/null
+  [ -z "${TITLE:-}" ] || gh api -X PATCH "repos/$repo/pulls/$pr" -f title="$TITLE" > /dev/null
+  [ -z "${BODY_FILE:-}" ] || gh api -X PATCH "repos/$repo/pulls/$pr" -F body=@"$BODY_FILE" > /dev/null
   say "updated PR #$pr"
 fi
 url=$(gh pr view "$pr" -R "$repo" --json url -q .url)
@@ -178,7 +178,7 @@ if [ -n "${AUTHORIZATION:-}" ]; then
     sed -e :a -e '/^[[:space:]]*$/{$d;N;ba' -e '}' > "$body"
   { printf '\n## Merge authorization\nJahvon authorized this merge (policy: %s, %s):\n\n' "$policy" "$reason"
     printf '%s\n' "$AUTHORIZATION" | sed 's/^/> /'; } >> "$body"
-  gh pr edit "$pr" -R "$repo" --body-file "$body" > /dev/null
+  gh api -X PATCH "repos/$repo/pulls/$pr" -F body=@"$body" > /dev/null
   rm -f "$body"
 fi
 
