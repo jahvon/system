@@ -1,0 +1,5 @@
+# Owners whose repos git:ship merges on green CI without Jahvon's quoted authorization.
+# Every other owner is on-ask. A repo's own .ship.yaml can make its merges stricter, never looser.
+auto_owners:
+  - jahvon
+  - flowexec

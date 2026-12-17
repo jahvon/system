@@ -3,10 +3,12 @@
 # squash-merge it once every check on the pushed commit is green.
 #   TITLE      PR title; required for a new PR unless the branch has exactly one commit
 #   BODY_FILE  PR body; required for a new PR, replaces the body of an existing one
-#   MERGE      true to mark the PR ready and squash-merge it when CI is green
+#   MERGE      true to mark the PR ready and squash-merge it when CI is green and the merge policy allows
+#   AUTHORIZATION  Jahvon's own words authorizing the merge; required when the policy is on-ask
 #   TIMEOUT    minutes to wait for CI (default 30)
 #   DRY_RUN    true to print the plan without changing anything
-# Exit: 0 shipped (or green without MERGE), 1 refused or failed, 3 CI red, 4 CI still pending.
+# Exit: 0 shipped (or green without MERGE), 1 refused or failed, 3 CI red, 4 CI still pending,
+#       5 green but on-ask and no AUTHORIZATION given.
 set -eu
 
 die() { echo "[REFUSED] $*" >&2; exit 1; }
@@ -28,6 +30,40 @@ git diff --quiet HEAD -- 2> /dev/null || say "warning: uncommitted changes stay 
 sha=$(git rev-parse HEAD)
 
 pr=$(gh pr list -R "$repo" --head "$branch" --state open --json number -q '.[0].number')
+
+# Merge policy. auto: merge on green. on-ask: merge only with Jahvon's quoted authorization.
+# Owners come from ship-policy.yaml beside this script; every other owner is on-ask. A repo's
+# .ship.yaml can only make it stricter, and is read from the default branch so a PR can't loosen it.
+policy=auto reason="$repo merges on green"
+on_ask() { [ "$policy" = on-ask ] || { policy=on-ask reason=$1; }; }
+if ! command -v yq > /dev/null; then
+  on_ask "yq isn't installed, so the policy can't be read"
+else
+  owners=$(yq -r '.auto_owners[]' "$(dirname "$0")/ship-policy.yaml" 2> /dev/null) || owners=
+  echo "$owners" | grep -qxF "${repo%%/*}" || on_ask "${repo%%/*} repos keep Jahvon's final say"
+  changed=$(git diff --name-only "origin/$default...HEAD")
+  echo "$changed" | grep -qxF .ship.yaml && on_ask "this PR changes .ship.yaml"
+  if cfg=$(git show "origin/$default:.ship.yaml" 2> /dev/null); then
+    if ! echo "$cfg" | yq -e 'type == "!!map"' > /dev/null 2>&1; then
+      on_ask ".ship.yaml doesn't parse"
+    else
+      [ "$(echo "$cfg" | yq -r '.merge // "auto"')" = auto ] || on_ask ".ship.yaml sets merge: on-ask"
+      # Patterns match like shell `case`, where * also crosses /; ** is accepted as *
+      hit=$(echo "$cfg" | yq -r '.ask_paths[]? // ""' | sed 's/\*\*/*/g' | while IFS= read -r pat; do
+        [ -n "$pat" ] || continue
+        echo "$changed" | while IFS= read -r f; do
+          case "$f" in $pat) echo "$f"; break ;; esac
+        done
+      done | head -n 1)
+      [ -z "$hit" ] || on_ask "$hit is a deploy path in .ship.yaml"
+    fi
+  fi
+  if [ -n "$pr" ]; then
+    author=$(gh pr view "$pr" -R "$repo" --json author -q .author.login)
+    [ "$author" = "$(gh api user -q .login)" ] || on_ask "PR #$pr was opened by $author"
+  fi
+fi
+
 if [ -z "$pr" ]; then
   # A merged PR means this branch's work already landed; new work belongs on a fresh branch
   merged=$(gh pr list -R "$repo" --head "$branch" --state merged --json number -q '.[0].number')
@@ -42,6 +78,7 @@ fi
 
 say "repo $repo, branch $branch -> $default, $ahead commit(s), head ${sha%"${sha#???????}"}"
 say "PR: $([ -n "$pr" ] && echo "#$pr (update)" || echo "new draft"); merge: ${MERGE:-false}"
+say "merge policy: $policy ($reason)$([ -n "${AUTHORIZATION:-}" ] && echo "; authorization given")"
 if [ "${DRY_RUN:-false}" = "true" ]; then
   echo "[DRY RUN] Nothing changed"
   exit 0
@@ -108,6 +145,12 @@ if [ "${MERGE:-false}" != "true" ]; then
   exit 0
 fi
 
+if [ "$policy" = on-ask ] && [ -z "${AUTHORIZATION:-}" ]; then
+  echo "[WAITING] $url is green, but merging is on-ask: $reason." >&2
+  echo "[WAITING] Ask Jahvon. If he authorizes it, re-run with --merge --authorization='<his words>'." >&2
+  exit 5
+fi
+
 hour=$(TZ=America/New_York date +%H)
 if [ "$hour" -ge 23 ] || [ "$hour" -lt 8 ]; then
   die "quiet hours (23:00-08:00 ET); $url is green, merge it after 08:00"
@@ -119,6 +162,17 @@ set -- $state
 [ "$4" = "$default" ] || die "PR #$pr targets '$4', not $default; merge the PR below it first"
 [ "$2" != "CHANGES_REQUESTED" ] || die "PR #$pr has changes requested"
 [ "$3" != "CONFLICTING" ] || die "PR #$pr conflicts with $default"
+
+if [ -n "${AUTHORIZATION:-}" ]; then
+  # Quote his words in the body, which becomes the squash commit's body; a re-run replaces the section
+  body=$(mktemp)
+  gh pr view "$pr" -R "$repo" --json body -q .body | awk '/^## Merge authorization$/ { exit } { print }' |
+    sed -e :a -e '/^[[:space:]]*$/{$d;N;ba' -e '}' > "$body"
+  { printf '\n## Merge authorization\nJahvon authorized this merge (policy: %s, %s):\n\n' "$policy" "$reason"
+    printf '%s\n' "$AUTHORIZATION" | sed 's/^/> /'; } >> "$body"
+  gh pr edit "$pr" -R "$repo" --body-file "$body" > /dev/null
+  rm -f "$body"
+fi
 
 [ "$1" = "false" ] || gh pr ready "$pr" -R "$repo" > /dev/null
 # --match-head-commit: GitHub refuses the merge if anything landed on the branch after CI checked it
