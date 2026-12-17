@@ -1,0 +1,5 @@
+# Merge policy for `flow exec system/git:ship -- --merge` (tools/github/git.flow).
+# Changes to the shipping tool or its policy need Jahvon's quoted authorization to merge.
+ask_paths:
+  - tools/github/ship*
+  - tools/github/git.flow

@@ -1,0 +1,50 @@
+# yaml-language-server: $schema=https://flowexec.io/schemas/flowfile_schema.json
+
+visibility: public
+namespace: git
+tags: [github, git, agents]
+description: Branch shipping for agents, wrapping git and the gh CLI
+
+executables:
+  - verb: exec
+    name: ship
+    description: |
+      Ship the current branch from any repo: push it, open its draft PR (or update the open one), and
+      wait for CI on the pushed commit. With --merge, mark the PR ready and squash-merge it once every
+      check is green and the merge policy allows. Refuses the default branch, a branch whose PR already
+      merged, a push that isn't a fast-forward, red or missing CI, a stacked PR, and merges during quiet
+      hours (23:00-08:00 ET). A new PR needs --body-file written to the repo's PR template.
+
+      Merge policy: repos of the owners in ship-policy.yaml merge on green (auto); all others are
+      on-ask. A repo's .ship.yaml on its default branch can set `merge: on-ask` or list deploy paths
+      under `ask_paths`. An on-ask merge needs --authorization with Jahvon's own words for this task,
+      which are quoted in the PR body.
+
+      Run from the checkout: `flow exec system/git:ship -- --body-file=/path/body.md [--merge]`.
+      Exit 0 shipped or green, 1 refused, 3 CI red, 4 CI still pending at --timeout,
+      5 green but on-ask without --authorization.
+    exec:
+      dir: ./
+      args:
+        - flag: title
+          envKey: TITLE
+          default: ""
+        - flag: body-file
+          envKey: BODY_FILE
+          default: ""
+        - flag: merge
+          envKey: MERGE
+          type: bool
+          default: "false"
+        - flag: authorization
+          envKey: AUTHORIZATION
+          default: ""
+        - flag: timeout
+          envKey: TIMEOUT
+          type: int
+          default: "30"
+        - flag: dry-run
+          envKey: DRY_RUN
+          type: bool
+          default: "false"
+      cmd: "$FLOW_DEFINITION_DIR/ship.sh"
