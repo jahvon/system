@@ -128,10 +128,18 @@ while :; do
       echo "[RED] CI failed on $url; not merging" >&2
       exit 3
     fi
-    if ! echo "$rows" | grep -q '^pending '; then
-      echo "$rows" | grep -q '^pass ' || die "every check was skipped; nothing proves this commit green"
-      say "CI green: $(echo "$rows" | grep -c '^pass ') passed"
-      break
+    # Jobs behind `needs:` and late workflows aren't in the rollup yet, so also require every run on
+    # the commit to be finished, and the result to hold for two polls in a row
+    running=$(gh run list -R "$repo" --commit "$sha" --json status -q '[.[] | select(.status != "completed")] | length')
+    if ! echo "$rows" | grep -q '^pending ' && [ "$running" = 0 ]; then
+      greens=$((${greens:-0} + 1))
+      if [ "$greens" -ge 2 ]; then
+        echo "$rows" | grep -q '^pass ' || die "every check was skipped; nothing proves this commit green"
+        say "CI green: $(echo "$rows" | grep -c '^pass ') passed"
+        break
+      fi
+    else
+      greens=0
     fi
   elif [ "$head" = "$sha" ] && [ $(($(date +%s) - none_since)) -ge 180 ]; then
     die "no checks reported on $url after 3 minutes; CI can't vouch for this commit"
