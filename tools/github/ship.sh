@@ -41,7 +41,7 @@ fi
 [ -z "${BODY_FILE:-}" ] || [ -f "$BODY_FILE" ] || die "body file '$BODY_FILE' not found"
 
 say "repo $repo, branch $branch -> $default, $ahead commit(s), head ${sha%"${sha#???????}"}"
-say "PR: ${pr:+#$pr (update)}${pr:-new draft}; merge: ${MERGE:-false}"
+say "PR: $([ -n "$pr" ] && echo "#$pr (update)" || echo "new draft"); merge: ${MERGE:-false}"
 if [ "${DRY_RUN:-false}" = "true" ]; then
   echo "[DRY RUN] Nothing changed"
   exit 0
