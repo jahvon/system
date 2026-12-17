@@ -8,7 +8,7 @@
 #   TIMEOUT    minutes to wait for CI (default 30)
 #   DRY_RUN    true to print the plan without changing anything
 # Exit: 0 shipped (or green without MERGE), 1 refused or failed, 3 CI red, 4 CI still pending,
-#       5 green but on-ask and no AUTHORIZATION given.
+#       5 green but on-ask and no AUTHORIZATION given, 6 green but it's quiet hours.
 set -eu
 
 die() { echo "[REFUSED] $*" >&2; exit 1; }
@@ -78,7 +78,8 @@ fi
 
 say "repo $repo, branch $branch -> $default, $ahead commit(s), head ${sha%"${sha#???????}"}"
 say "PR: $([ -n "$pr" ] && echo "#$pr (update)" || echo "new draft"); merge: ${MERGE:-false}"
-say "merge policy: $policy ($reason)$([ -n "${AUTHORIZATION:-}" ] && echo "; authorization given")"
+say "merge policy: $policy ($reason)"
+[ -z "${AUTHORIZATION:-}" ] || printf '%s\n' "$AUTHORIZATION" | sed 's/^/[ship] authorization: /'
 if [ "${DRY_RUN:-false}" = "true" ]; then
   echo "[DRY RUN] Nothing changed"
   exit 0
@@ -100,7 +101,7 @@ fi
 url=$(gh pr view "$pr" -R "$repo" --json url -q .url)
 say "$url"
 
-# One line per check on the PR head: "<pass|skip|pending|fail> <name>"; first line is the head sha
+# One line per check on the PR head: "<pass|skip|pending|fail> <name> <url>"; first line is the head sha
 checks() {
   gh pr view "$pr" -R "$repo" --json headRefOid,statusCheckRollup --jq '
     .headRefOid, (.statusCheckRollup[] |
@@ -108,11 +109,11 @@ checks() {
         (if .status != "COMPLETED" then "pending"
          elif .conclusion == "SUCCESS" then "pass"
          elif (.conclusion == "NEUTRAL" or .conclusion == "SKIPPED") then "skip"
-         else "fail" end) + " " + .name
+         else "fail" end) + " " + .name + " " + (.detailsUrl // "")
       else
         (if .state == "SUCCESS" then "pass"
          elif (.state == "PENDING" or .state == "EXPECTED") then "pending"
-         else "fail" end) + " " + .context
+         else "fail" end) + " " + .context + " " + (.targetUrl // "")
       end)'
 }
 
@@ -124,7 +125,14 @@ while :; do
   rows=$(echo "$out" | tail -n +2)
   if [ "$head" = "$sha" ] && [ -n "$rows" ]; then
     if echo "$rows" | grep -q '^fail '; then
-      echo "$rows" | grep '^fail ' | sed 's/^fail /[ship] failed: /'
+      echo "$rows" | grep '^fail ' | while IFS= read -r line; do
+        link=${line##* } name=${line% *}
+        echo "[ship] failed: ${name#fail } $link"
+        case "$link" in */actions/runs/*)
+          id=${link#*/actions/runs/}
+          echo "[ship]   logs: gh run view ${id%%/*} -R $repo --log-failed" ;;
+        esac
+      done
       echo "[RED] CI failed on $url; not merging" >&2
       exit 3
     fi
@@ -161,15 +169,18 @@ fi
 
 hour=$(TZ=America/New_York date +%H)
 if [ "$hour" -ge 23 ] || [ "$hour" -lt 8 ]; then
-  die "quiet hours (23:00-08:00 ET); $url is green, merge it after 08:00"
+  echo "[WAITING] quiet hours (23:00-08:00 ET): $url is green; queue the merge for 08:00" >&2
+  exit 6
 fi
 
-state=$(gh pr view "$pr" -R "$repo" --json isDraft,reviewDecision,mergeable,baseRefName \
-  --jq '"\(.isDraft) \(.reviewDecision) \(.mergeable) \(.baseRefName)"')
-set -- $state
-[ "$4" = "$default" ] || die "PR #$pr targets '$4', not $default; merge the PR below it first"
-[ "$2" != "CHANGES_REQUESTED" ] || die "PR #$pr has changes requested"
-[ "$3" != "CONFLICTING" ] || die "PR #$pr conflicts with $default"
+# reviewDecision is empty when nobody reviewed, so split on | to keep empty fields
+IFS='|' read -r draft review mergeable base <<EOF
+$(gh pr view "$pr" -R "$repo" --json isDraft,reviewDecision,mergeable,baseRefName \
+  --jq '[.isDraft, .reviewDecision, .mergeable, .baseRefName] | map(tostring) | join("|")')
+EOF
+[ "$base" = "$default" ] || die "PR #$pr targets '$base', not $default; merge the PR below it first"
+[ "$review" != "CHANGES_REQUESTED" ] || die "PR #$pr has changes requested"
+[ "$mergeable" != "CONFLICTING" ] || die "PR #$pr conflicts with $default"
 
 if [ -n "${AUTHORIZATION:-}" ]; then
   # Quote his words in the body, which becomes the squash commit's body; a re-run replaces the section
@@ -182,9 +193,15 @@ if [ -n "${AUTHORIZATION:-}" ]; then
   rm -f "$body"
 fi
 
-[ "$1" = "false" ] || gh pr ready "$pr" -R "$repo" > /dev/null
+[ "$draft" = "false" ] || gh pr ready "$pr" -R "$repo" > /dev/null 2>&1 || die "couldn't mark PR #$pr ready"
+# The PR's title and body become the squash commit whatever the repo's default, so the
+# description, and any quoted authorization, always reach history.
 # --match-head-commit: GitHub refuses the merge if anything landed on the branch after CI checked it
-gh pr merge "$pr" -R "$repo" --squash --match-head-commit "$sha"
+msg=$(mktemp)
+gh pr view "$pr" -R "$repo" --json body -q .body > "$msg"
+gh pr merge "$pr" -R "$repo" --squash --match-head-commit "$sha" \
+  --subject "$(gh pr view "$pr" -R "$repo" --json title -q .title) (#$pr)" --body-file "$msg"
+rm -f "$msg"
 [ "$(gh pr view "$pr" -R "$repo" --json state -q .state)" = "MERGED" ] || die "PR #$pr did not merge"
 
 if [ "$(gh api "repos/$repo" -q .delete_branch_on_merge)" != "true" ]; then

@@ -22,7 +22,7 @@ executables:
 
       Run from the checkout: `flow exec system/git:ship -- --body-file=/path/body.md [--merge]`.
       Exit 0 shipped or green, 1 refused, 3 CI red, 4 CI still pending at --timeout,
-      5 green but on-ask without --authorization.
+      5 green but on-ask without --authorization, 6 green but quiet hours (queue the merge for 08:00).
     exec:
       dir: ./
       args:
