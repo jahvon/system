@@ -55,7 +55,7 @@ else
           case "$f" in $pat) echo "$f"; break ;; esac
         done
       done | head -n 1)
-      [ -z "$hit" ] || on_ask "$hit is a deploy path in .ship.yaml"
+      [ -z "$hit" ] || on_ask "$hit is an on-ask path in .ship.yaml"
     fi
   fi
   if [ -n "$pr" ]; then
