@@ -181,7 +181,7 @@ cmd_list() {
 
 cmd_clean() {
   local repo wt branch merged removed=0 kept=0 stale=0
-  dry && log "dry run: nothing will change (rerun with apply=true)"
+  dry && log "dry run: nothing will change (rerun: flow clean system/worktrees -- --apply=true)"
   while read -r repo; do
     local name pruned
     name="$(repo_name "$repo")"
@@ -269,7 +269,7 @@ cmd_new() {
 
 cmd_update() {
   local repo wt branch
-  dry && log "dry run: nothing will change (rerun with apply=true)"
+  dry && log "dry run: nothing will change (rerun: flow update system/worktrees -- --apply=true)"
   while read -r repo; do
     local name
     name="$(repo_name "$repo")"
