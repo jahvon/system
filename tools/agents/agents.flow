@@ -34,11 +34,12 @@ executables:
   - verb: run
     name: dependabot
     description: |
-      Dependabot PRs in the coordinator's repos. Patch and minor updates with green CI and no file under
-      a .ship.yaml deploy path ship through git:ship --merge, quoting Jahvon's authorization from
-      coordinator.yaml. Majors, failing CI and deploy paths get a needs-decision label and comment and
-      are left alone until the label comes off. Every coordinator pass runs this; `--dry-run=true`
-      prints what it would do.
+      Dependabot PRs in the coordinator's repos ship through git:ship --merge, quoting Jahvon's
+      authorization from coordinator.yaml, when CI is green, every update is patch or minor or it is a
+      security update, and any deploy-path file was built on the PR by the check site_builds names.
+      Non-security majors, failing CI and unbuilt deploy paths get a needs-decision label and comment
+      and are left alone until the label comes off. Every coordinator pass runs this;
+      `--dry-run=true` prints what it would do.
     exec:
       args:
         - flag: dry-run

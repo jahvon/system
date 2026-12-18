@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Dependabot PRs in the coordinator's repos. Safe ones (every update patch or minor, CI green, no
-# file under the repo's .ship.yaml ask_paths) ship through git:ship --merge with the authorization in
-# coordinator.yaml. Everything else gets the needs-decision label and one comment, and is left alone
-# until that label comes off. No Claude calls.
+# Dependabot PRs in the coordinator's repos. A PR ships through git:ship --merge, with the
+# authorization in coordinator.yaml, when CI is green, every update is patch or minor (or it is a
+# security update, whatever the version), and every file under a .ship.yaml deploy path was built
+# on the PR by the check that coordinator.yaml's site_builds names for it. Everything else gets the
+# needs-decision label and one comment, and is left alone until that label comes off. No Claude calls.
 #   DRY_RUN  true to print what would happen
 set -euo pipefail
 
@@ -43,7 +44,7 @@ note() { # note <repo> <pr> <reasons>
   gh api -X POST "repos/$repo/issues/$pr/labels" -f "labels[]=needs-decision" > /dev/null
   gh pr comment "$pr" -R "$repo" --body "Not merged automatically: $reasons.
 
-The coordinator merges Dependabot PRs on its own only when every update is a patch or minor version, CI is green, and no file is under a deploy path in \`.ship.yaml\`. Merge or close this yourself, or remove the \`needs-decision\` label to have it checked again." > /dev/null
+The coordinator merges Dependabot PRs on its own only when CI is green, every update is a patch or minor version (security updates may be majors), and any file under a deploy path in \`.ship.yaml\` was built on the PR by its site check. Merge or close this yourself, or remove the \`needs-decision\` label to have it checked again." > /dev/null
   log "$repo#$pr: needs-decision: $reasons"
 }
 
@@ -52,6 +53,13 @@ for repo in $(yq -r '.projects[]' "$cfg" | sort -u); do
   default=$(gh repo view "$repo" --json defaultBranchRef -q .defaultBranchRef.name)
   ask_paths=$(gh api "repos/$repo/contents/.ship.yaml?ref=$default" -q .content 2> /dev/null | base64 -d 2> /dev/null |
     yq -r '.ask_paths[]? // ""' 2> /dev/null | sed 's/\*\*/*/g' || true)
+  # Security updates: the PR's group applies only to security updates, or an open alert matches a
+  # package and manifest it changes
+  security_groups=$(gh api "repos/$repo/contents/.github/dependabot.yml?ref=$default" -q .content 2> /dev/null |
+    base64 -d 2> /dev/null | yq -r '.updates[].groups | select(. != null) | to_entries | .[] | select(.value.applies-to == "security-updates") | .key' 2> /dev/null || true)
+  alerts=$(gh api "repos/$repo/dependabot/alerts?state=open&per_page=100" \
+    -q '[.[] | {pkg: .dependency.package.name, manifest: .dependency.manifest_path, ghsa: .security_advisory.ghsa_id}]' 2> /dev/null || echo '[]')
+  builds=$(r="$repo" yq -o=json '.dependabot.site_builds[strenv(r)] // {}' "$cfg")
   prs=$(gh pr list -R "$repo" --author app/dependabot --state open \
     --json number,title,body,headRefName,headRefOid,labels,files)
   [ "$(jq length <<< "$prs")" -gt 0 ] || { log "$repo: no open Dependabot PRs"; continue; }
@@ -62,34 +70,58 @@ for repo in $(yq -r '.projects[]' "$cfg" | sort -u); do
     sha=$(jq -r .headRefOid <<< "$p")
     jq -e '.labels | map(.name) | index("needs-decision")' <<< "$p" > /dev/null && { log "$repo#$n: waiting on Jahvon"; continue; }
     reasons=()
+    text=$( { jq -r .title <<< "$p"; jq -r .body <<< "$p" | grep -E '^(Bumps|Updates) ' || true; })
+    security=""
+    group=$({ grep -oE 'the [A-Za-z0-9_.-]+ group' <<< "$text" || true; } | head -n 1 | awk '{print $2}')
+    if [ -n "$group" ] && grep -qxF "$group" <<< "$security_groups"; then security="group $group"; fi
+    fixed=$(jq -r --argjson files "$(jq '[.files[].path]' <<< "$p")" --arg text "$text" \
+      '[.[] | .pkg as $pkg | select((.manifest as $m | $files | index($m)) and ($text | contains("`" + $pkg + "`") or contains("Bump " + $pkg + " "))) | .ghsa] | unique | join(", ")' <<< "$alerts")
+    [ -z "$fixed" ] || security="${security:+$security, }fixes $fixed"
 
     # Every "from A to B" in the title and in the body's Bumps/Updates lines
-    pairs=$( { jq -r .title <<< "$p"; jq -r .body <<< "$p" | grep -E '^(Bumps|Updates) ' || true; } |
-      grep -oE 'from `?[^ `]+`? to `?[^ `]+' | sed -E 's/`//g; s/^from //; s/ to / /; s/[.,]$//' | sort -u)
+    pairs=$(printf '%s\n' "$text" |
+      { grep -oE 'from `?[^ `]+`? to `?[^ `]+' || true; } | sed -E 's/`//g; s/^from //; s/ to / /; s/[.,]$//' | sort -u)
     if [ -z "$pairs" ]; then
       reasons+=("couldn't tell which versions it updates")
     else
       while read -r a b; do
         kind=$(bump "$a" "${b%.}")
         case "$kind" in
-          major) reasons+=("major update $a -> ${b%.}") ;;
+          major) [ -n "$security" ] || reasons+=("major update $a -> ${b%.}, not a security update") ;;
           unknown) reasons+=("can't classify $a -> ${b%.} as patch or minor") ;;
         esac
       done <<< "$pairs"
     fi
 
+    # Same reading of the rollup as git:ship: one {name, bucket, link} per check on the PR head
+    checks=$(gh pr view "$n" -R "$repo" --json statusCheckRollup --jq '[.statusCheckRollup[] |
+      if .__typename == "CheckRun" then
+        {name, link: (.detailsUrl // ""), bucket: (if .status != "COMPLETED" then "pending"
+          elif .conclusion == "SUCCESS" then "pass" elif .conclusion == "CANCELLED" then "cancel"
+          elif (.conclusion == "NEUTRAL" or .conclusion == "SKIPPED") then "skipping" else "fail" end)}
+      else
+        {name: .context, link: (.targetUrl // ""), bucket: (if .state == "SUCCESS" then "pass"
+          elif (.state == "PENDING" or .state == "EXPECTED") then "pending" else "fail" end)}
+      end]')
+    jq -e 'length > 0' <<< "$checks" > /dev/null || reasons+=("no CI checks reported")
+    # A deploy-path file may ship only if the PR check that builds it ran and passed
     while IFS= read -r f; do
       [ -n "$f" ] || continue
       while IFS= read -r pat; do
         [ -n "$pat" ] || continue
         # shellcheck disable=SC2254
-        case "$f" in $pat) reasons+=("$f is under deploy path $pat") ;; esac
+        case "$f" in $pat) ;; *) continue ;; esac
+        need=$(jq -r --arg f "$f" 'to_entries[] | .key as $k | select($f | test("^" + ($k | gsub("\\."; "\\.") | gsub("\\*"; ".*")) + "$")) | .value' <<< "$builds" | head -n 1)
+        if [ -z "$need" ]; then
+          reasons+=("$f is under deploy path $pat, and no PR check is set to build it")
+        elif ! jq -e --arg c "$need" 'any(.[]; .name == $c and .bucket == "pass")' <<< "$checks" > /dev/null; then
+          reasons+=("$f is under deploy path $pat, and the $need check didn't build it on this PR")
+        fi
       done <<< "$ask_paths"
     done < <(jq -r '.files[].path' <<< "$p")
 
-    checks=$(gh pr checks "$n" -R "$repo" --json name,bucket,link 2> /dev/null || echo '[]')
     failing=$(jq -r '[.[] | select(.bucket == "fail") | .name] | join(", ")' <<< "$checks")
-    cancelled=$(jq -r '[.[] | select(.bucket == "cancel") | .link] | map(capture("runs/(?<id>[0-9]+)").id) | unique | .[]' <<< "$checks")
+    cancelled=$(jq -r '[.[] | select(.bucket == "cancel") | .link | select(test("runs/[0-9]+")) | capture("runs/(?<id>[0-9]+)").id] | unique | .[]' <<< "$checks")
     [ -z "$failing" ] || reasons+=("CI failing: $failing")
 
     if [ "${#reasons[@]}" -gt 0 ]; then
@@ -112,7 +144,7 @@ for repo in $(yq -r '.projects[]' "$cfg" | sort -u); do
       log "$repo#$n: CI still running"
       continue
     fi
-    if [ "$DRY_RUN" = true ]; then log "$repo#$n: safe; would ship with --merge"; continue; fi
+    if [ "$DRY_RUN" = true ]; then log "$repo#$n: safe${security:+ (security: $security)}; would ship with --merge"; continue; fi
     [ -n "$auth" ] || { log "$repo#$n: safe, but no dependabot.authorization in coordinator.yaml; left open"; continue; }
 
     wt="$checkout/.claude/worktrees/dependabot-$n"

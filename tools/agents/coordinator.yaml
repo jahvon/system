@@ -14,8 +14,17 @@ limits:
 # Dependabot PRs in the repos above (dependabot.sh, run at the start of every pass)
 dependabot:
   enabled: true
-  # Jahvon's own words (2026-12-18), passed verbatim to git:ship --authorization for safe Dependabot
-  # merges only. Delete it to stop those merges; safe PRs then stay open.
+  # Deploy paths (.ship.yaml ask_paths) a Dependabot PR may ship through, and the PR check that must
+  # build them. Paths not listed, such as worker/ and the deploy workflows, always wait for Jahvon.
+  site_builds:
+    flowexec/mochi:
+      "website/*": website
+      "LICENSE": website
+      "docs-site/*": docs
+  # Jahvon's own words (2026-12-18), passed verbatim to git:ship --authorization for Dependabot merges
+  # only. Delete it to stop those merges; safe PRs then stay open.
   authorization: |-
     One more for the coordinator: it should also keep safe Dependabot PRs under control.
     Safe means patch and minor updates with green CI, shipped through git:ship; majors, failing ones and anything touching deploy paths get a needs-decision note for me instead.
+    There are some website deploys that are fine though... will a dependency change really break things? Especially if there's a security dependency, wouldn't we want that to deploy onto the website?
+    Yes, pass it on
