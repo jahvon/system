@@ -10,12 +10,14 @@ executables:
     name: coordinator
     description: |
       One coordinator pass. Picks Todo tickets labeled agent-ready (never needs-decision) in the Linear
-      projects listed in coordinator.yaml, starts a headless Claude worker per ticket in its own
-      worktree (at most max_parallel at once, max_open held), and ships each through
-      `flow exec system/git:ship -- --merge`, so on-ask repos and deploy paths wait for Jahvon. Workers
-      move tickets through Linear and link the PR, and stop after CI is red twice. Never tags or
-      releases. Does nothing during quiet hours (23:00-08:00 ET). `--ticket=DEV-51` works only that
-      ticket; `--dry-run=true` prints the plan without starting workers.
+      projects listed in coordinator.yaml and works each in its own worktree (at most max_parallel at
+      once, max_open held): an author agent commits the change, a separate reviewer with fresh context
+      checks it against the ticket, the author fixes or explains once, and a second failed review
+      sends the ticket to needs-decision. Then it ships through `flow exec system/git:ship -- --merge`,
+      so on-ask repos and deploy paths wait for Jahvon, and stops after CI is red twice. User-facing
+      changes get the user-facing label on the PR and ticket. Also runs `run agents:dependabot`.
+      Never tags or releases. Does nothing during quiet hours (23:00-08:00 ET). `--ticket=DEV-51`
+      works only that ticket; `--dry-run=true` prints the plan without starting workers.
     exec:
       args:
         - flag: ticket
@@ -29,6 +31,21 @@ executables:
           default: ""
       cmd: ./coordinator.sh
 
+  - verb: run
+    name: dependabot
+    description: |
+      Dependabot PRs in the coordinator's repos. Patch and minor updates with green CI and no file under
+      a .ship.yaml deploy path ship through git:ship --merge, quoting Jahvon's authorization from
+      coordinator.yaml. Majors, failing CI and deploy paths get a needs-decision label and comment and
+      are left alone until the label comes off. Every coordinator pass runs this; `--dry-run=true`
+      prints what it would do.
+    exec:
+      args:
+        - flag: dry-run
+          envKey: DRY_RUN
+          default: "false"
+      cmd: ./dependabot.sh
+
   - verb: show
     name: coordinator
     description: Tickets the coordinator holds or finished, with status, CI reds, cost and PR, plus the next pass
@@ -39,7 +56,8 @@ executables:
     name: coordinator
     description: |
       Install the coordinator's systemd user timer (08:10, 11:10, 14:10, 17:10, 20:10 ET). It stays
-      disabled unless `--enable=true`; `--disable=true` turns it off. Linux only.
+      disabled unless `--enable=true`, which also turns off the old Saturday dependabot sweep timers;
+      `--disable=true` turns the coordinator off and the old sweeps back on. Linux only.
     exec:
       args:
         - flag: enable

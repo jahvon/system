@@ -11,3 +11,11 @@ limits:
   max_parallel: 2        # workers running at once
   max_open: 4            # tickets held (working, waiting on CI or on Jahvon) before new ones start
   worker_budget_usd: 25  # per worker run
+# Dependabot PRs in the repos above (dependabot.sh, run at the start of every pass)
+dependabot:
+  enabled: true
+  # Jahvon's own words (2026-12-18), passed verbatim to git:ship --authorization for safe Dependabot
+  # merges only. Delete it to stop those merges; safe PRs then stay open.
+  authorization: |-
+    One more for the coordinator: it should also keep safe Dependabot PRs under control.
+    Safe means patch and minor updates with green CI, shipped through git:ship; majors, failing ones and anything touching deploy paths get a needs-decision note for me instead.

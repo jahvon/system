@@ -80,11 +80,13 @@ flow build go:module                # also test/lint go:module; run from the mod
 flow install go:tools               # gopls, dlv, mockgen, linters, codegen
 flow template generate <name> --template module   # new Go module scaffold
 
-# Agent coordinator (devbox): agent-ready Linear tickets -> worktree -> git:ship. Settings in
-# tools/agents/coordinator.yaml; state in ~/.local/state/agent-coordinator. Never tags or releases.
+# Agent coordinator (devbox): agent-ready Linear tickets -> author -> independent review -> git:ship,
+# plus safe Dependabot PRs. Settings in tools/agents/coordinator.yaml; state in
+# ~/.local/state/agent-coordinator. Never tags or releases.
 flow run agents:coordinator -- --dry-run=true   # what the next pass would pick
 flow run agents:coordinator -- --ticket=DEV-51  # one supervised pass on a single ticket
-flow show agents:coordinator                    # held tickets, CI reds, cost, PRs
+flow run agents:dependabot -- --dry-run=true    # which Dependabot PRs would merge or wait on you
+flow show agents:coordinator                    # held tickets, reviews, CI reds, cost, PRs
 flow setup agents:coordinator -- --enable=true  # systemd timer, 5 passes a day outside quiet hours
 
 # Editors and notes
