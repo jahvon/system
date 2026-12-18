@@ -2,8 +2,8 @@
 # Dependabot PRs in the coordinator's repos. A PR ships through git:ship --merge, with the
 # authorization in coordinator.yaml, when CI is green, every update is patch or minor (or it is a
 # security update, whatever the version), and every file under a .ship.yaml deploy path was built
-# on the PR by the check that coordinator.yaml's site_builds names for it. Everything else gets the
-# needs-decision label and one comment, and is left alone until that label comes off. No Claude calls.
+# on the PR by the check that coordinator.yaml's site_builds names for it. Everything else gets one
+# short comment per head commit and stays open for Jahvon. No Claude calls.
 #   DRY_RUN  true to print what would happen
 set -euo pipefail
 
@@ -13,7 +13,7 @@ STATE_DIR="${STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/agent-coordinator}
 REPOS_ROOT="${REPOS_ROOT:-$HOME/workspaces/github.com}"
 DRY_RUN="${DRY_RUN:-false}"
 mkdir -p "$STATE_DIR/dependabot"
-log() { printf '%s dependabot: %s\n' "$(date +%H:%M:%S)" "$*" >&2; }
+log() { printf '%s dependabot: %s\n' "$(date '+%F %H:%M:%S')" "$*" >&2; }
 
 [ "$(yq -r '.dependabot.enabled // false' "$cfg")" = true ] || { log "disabled in coordinator.yaml"; exit 0; }
 auth=$(yq -r '.dependabot.authorization // ""' "$cfg")
@@ -35,20 +35,16 @@ bump() {
   else echo patch; fi
 }
 
-note() { # note <repo> <pr> <reasons>
-  local repo=$1 pr=$2 reasons=$3
-  if [ "$DRY_RUN" = true ]; then log "$repo#$pr would get needs-decision: $reasons"; return; fi
-  gh label create needs-decision -R "$repo" --color F2994A \
-    --description "Waiting on Jahvon's decision; agents leave it alone" > /dev/null 2>&1 || true
-  # REST, because `gh pr edit` fails on repos that still answer for Projects (classic)
-  gh api -X POST "repos/$repo/issues/$pr/labels" -f "labels[]=needs-decision" > /dev/null
-  gh pr comment "$pr" -R "$repo" --body "Not merged automatically: $reasons.
-
-The coordinator merges Dependabot PRs on its own only when CI is green, every update is a patch or minor version (security updates may be majors), and any file under a deploy path in \`.ship.yaml\` was built on the PR by its site check. Merge or close this yourself, or remove the \`needs-decision\` label to have it checked again." > /dev/null
-  log "$repo#$pr: needs-decision: $reasons"
+note() { # note <repo> <pr> <sha> <reasons>: one short comment per head commit, so a rebase gets a fresh look
+  local repo=$1 pr=$2 sha=$3 reasons=$4 seen="$STATE_DIR/dependabot/${1//\//-}-$2.noted"
+  if [ "$(cat "$seen" 2> /dev/null)" = "$sha" ]; then log "$repo#$pr: waiting on Jahvon ($reasons)"; return; fi
+  if [ "$DRY_RUN" = true ]; then log "$repo#$pr would get a comment: $reasons"; return; fi
+  gh pr comment "$pr" -R "$repo" --body "Needs you: $reasons. The coordinator merges this on its own only when it's a patch or minor (or security) update with green CI and any deployed site built on the PR." > /dev/null
+  echo "$sha" > "$seen"
+  log "$repo#$pr: commented: $reasons"
 }
 
-for repo in $(yq -r '.projects[]' "$cfg" | sort -u); do
+for repo in $(yq -r '(.dependabot.repos // .projects | .[])' "$cfg" | sort -u); do
   checkout="$REPOS_ROOT/$repo"
   default=$(gh repo view "$repo" --json defaultBranchRef -q .defaultBranchRef.name)
   ask_paths=$(gh api "repos/$repo/contents/.ship.yaml?ref=$default" -q .content 2> /dev/null | base64 -d 2> /dev/null |
@@ -68,7 +64,8 @@ for repo in $(yq -r '.projects[]' "$cfg" | sort -u); do
     n=$(jq -r .number <<< "$p")
     head=$(jq -r .headRefName <<< "$p")
     sha=$(jq -r .headRefOid <<< "$p")
-    jq -e '.labels | map(.name) | index("needs-decision")' <<< "$p" > /dev/null && { log "$repo#$n: waiting on Jahvon"; continue; }
+    # A needs-decision label put on by hand keeps the coordinator off the PR
+    jq -e '.labels | map(.name) | index("needs-decision")' <<< "$p" > /dev/null && { log "$repo#$n: labeled needs-decision; left alone"; continue; }
     reasons=()
     text=$( { jq -r .title <<< "$p"; jq -r .body <<< "$p" | grep -E '^(Bumps|Updates) ' || true; })
     security=""
@@ -121,25 +118,13 @@ for repo in $(yq -r '.projects[]' "$cfg" | sort -u); do
     done < <(jq -r '.files[].path' <<< "$p")
 
     failing=$(jq -r '[.[] | select(.bucket == "fail") | .name] | join(", ")' <<< "$checks")
-    cancelled=$(jq -r '[.[] | select(.bucket == "cancel") | .link | select(test("runs/[0-9]+")) | capture("runs/(?<id>[0-9]+)").id] | unique | .[]' <<< "$checks")
     [ -z "$failing" ] || reasons+=("CI failing: $failing")
 
     if [ "${#reasons[@]}" -gt 0 ]; then
-      note "$repo" "$n" "$(printf '%s; ' "${reasons[@]}" | sed 's/; $//')"
+      note "$repo" "$n" "$sha" "$(printf '%s; ' "${reasons[@]}" | sed 's/; $//')"
       continue
     fi
-    # A cancelled job (often a runner that never came) gets one re-run per commit before it counts
-    if [ -n "$cancelled" ]; then
-      marker="$STATE_DIR/dependabot/${repo//\//-}-$n-$sha.rerun"
-      if [ -f "$marker" ]; then
-        note "$repo" "$n" "CI jobs were cancelled twice on ${sha:0:7}"
-      elif [ "$DRY_RUN" != true ]; then
-        for run in $cancelled; do gh run rerun "$run" -R "$repo" --failed > /dev/null 2>&1 || true; done
-        touch "$marker"
-        log "$repo#$n: re-ran cancelled CI; next pass checks again"
-      fi
-      continue
-    fi
+    # A cancelled job is left to git:ship, which re-runs it once unless a newer run is going
     if jq -e 'map(select(.bucket == "pending")) | length > 0' <<< "$checks" > /dev/null; then
       log "$repo#$n: CI still running"
       continue
@@ -157,7 +142,7 @@ for repo in $(yq -r '.projects[]' "$cfg" | sort -u); do
     set -e
     case $code in
       0) log "$repo#$n: merged" ;;
-      3) note "$repo" "$n" "CI went red while shipping" ;;
+      3) note "$repo" "$n" "$sha" "CI went red while shipping" ;;
       4 | 6) log "$repo#$n: green but not merged yet (exit $code); next pass retries" ;;
       *) log "$repo#$n: git:ship exit $code; left open" ;;
     esac
