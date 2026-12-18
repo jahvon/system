@@ -63,9 +63,10 @@ for repo in $(comm -12 <(echo "$with_prs") <(echo "$active")); do
   security_groups=$(gh api "repos/$repo/contents/.github/dependabot.yml?ref=$default" -q .content 2> /dev/null |
     base64 -d 2> /dev/null | yq -r '.updates[].groups | select(. != null) | to_entries | .[] | select(.value.applies-to == "security-updates") | .key' 2> /dev/null || true)
   # Repos with alerts off answer with an error object; treat that as no alerts
-  alerts=$(gh api "repos/$repo/dependabot/alerts?state=open&per_page=100" 2> /dev/null |
+  alerts=$({ gh api "repos/$repo/dependabot/alerts?state=open&per_page=100" 2> /dev/null || true; } |
     jq -c 'if type == "array" then [.[] | {pkg: .dependency.package.name, manifest: .dependency.manifest_path,
-      ghsa: .security_advisory.ghsa_id}] else [] end' 2> /dev/null || echo '[]')
+      ghsa: .security_advisory.ghsa_id}] else [] end' 2> /dev/null || true)
+  [ -n "$alerts" ] || alerts='[]'
   builds=$(r="$repo" yq -o=json '.dependabot.site_builds[strenv(r)] // {}' "$cfg")
   prs=$(gh pr list -R "$repo" --author app/dependabot --state open \
     --json number,title,body,headRefName,headRefOid,labels,files)
