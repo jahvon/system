@@ -1,0 +1,10 @@
+[Unit]
+Description=Agent coordinator passes, outside quiet hours
+
+[Timer]
+OnCalendar=*-*-* 08,11,14,17,20:10:00 America/New_York
+Persistent=false
+Unit=agent-coordinator.service
+
+[Install]
+WantedBy=timers.target

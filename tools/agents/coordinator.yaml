@@ -1,0 +1,13 @@
+# Settings for `flow run agents:coordinator` (coordinator.sh)
+linear:
+  team: DEV
+  ready_label: agent-ready
+  skip_labels: [needs-decision]
+# Linear project -> GitHub repo, checked out at ~/workspaces/github.com/<repo>
+projects:
+  Mochi: flowexec/mochi
+  Flow OSS: flowexec/flow
+limits:
+  max_parallel: 2        # workers running at once
+  max_open: 4            # tickets held (working, waiting on CI or on Jahvon) before new ones start
+  worker_budget_usd: 25  # per worker run

@@ -1,0 +1,51 @@
+# yaml-language-server: $schema=https://flowexec.io/schemas/flowfile_schema.json
+
+visibility: public
+namespace: agents
+tags: [agents, linear, github]
+description: Unattended agents that take agent-ready Linear tickets to shipped PRs
+
+executables:
+  - verb: run
+    name: coordinator
+    description: |
+      One coordinator pass. Picks Todo tickets labeled agent-ready (never needs-decision) in the Linear
+      projects listed in coordinator.yaml, starts a headless Claude worker per ticket in its own
+      worktree (at most max_parallel at once, max_open held), and ships each through
+      `flow exec system/git:ship -- --merge`, so on-ask repos and deploy paths wait for Jahvon. Workers
+      move tickets through Linear and link the PR, and stop after CI is red twice. Never tags or
+      releases. Does nothing during quiet hours (23:00-08:00 ET). `--ticket=DEV-51` works only that
+      ticket; `--dry-run=true` prints the plan without starting workers.
+    exec:
+      args:
+        - flag: ticket
+          envKey: TICKET
+          default: ""
+        - flag: dry-run
+          envKey: DRY_RUN
+          default: "false"
+        - flag: max-parallel
+          envKey: MAX_PARALLEL
+          default: ""
+      cmd: ./coordinator.sh
+
+  - verb: show
+    name: coordinator
+    description: Tickets the coordinator holds or finished, with status, CI reds, cost and PR, plus the next pass
+    exec:
+      cmd: ./status.sh
+
+  - verb: setup
+    name: coordinator
+    description: |
+      Install the coordinator's systemd user timer (08:10, 11:10, 14:10, 17:10, 20:10 ET). It stays
+      disabled unless `--enable=true`; `--disable=true` turns it off. Linux only.
+    exec:
+      args:
+        - flag: enable
+          envKey: ENABLE
+          default: "false"
+        - flag: disable
+          envKey: DISABLE
+          default: "false"
+      cmd: ./setup.sh

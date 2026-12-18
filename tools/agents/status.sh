@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Print every ticket the coordinator has touched, newest first, and the timer's next pass.
+set -euo pipefail
+dir="${STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/agent-coordinator}"
+shopt -s nullglob
+files=("$dir"/tickets/*.json)
+if [ "${#files[@]}" -eq 0 ]; then
+  echo "no tickets yet"
+else
+  jq -rs 'sort_by(.updated) | reverse | .[] |
+    "\(.id)\t\(.status)\treds \(.reds // 0)\t$\((.cost_usd // 0) * 100 | round / 100)\t\(.pr // "-")\n\t\(.summary // "" | gsub("\n"; " "))"' "${files[@]}"
+fi
+echo
+systemctl --user list-timers agent-coordinator.timer --no-pager 2> /dev/null | head -n 2 || true
+ls -t "$dir"/runs/*.log 2> /dev/null | head -n 1 | sed 's/^/last log: /'
