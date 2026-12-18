@@ -7,6 +7,8 @@
 #   MAX_PARALLEL / MAX_OPEN override coordinator.yaml
 # State: $STATE_DIR/tickets/<ID>.json, logs in $STATE_DIR/runs/. Exits 0 in quiet hours (23:00-08:00 ET).
 set -euo pipefail
+# flow forces color, which makes gh color its --json output and breaks jq
+unset CLICOLOR_FORCE FORCE_COLOR
 
 here="$(cd "$(dirname "$0")" && pwd)"
 system_root="$(cd "$here/../.." && pwd)"

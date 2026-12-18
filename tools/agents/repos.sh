@@ -3,6 +3,8 @@
 # repo of dependabot.owners with a commit on its default branch in the last dependabot.active_days,
 # plus dependabot.include, minus dependabot.exclude. New repos are picked up on their own.
 set -euo pipefail
+# flow forces color, which makes gh color its --json output and breaks jq
+unset CLICOLOR_FORCE FORCE_COLOR
 cfg="$(cd "$(dirname "$0")" && pwd)/coordinator.yaml"
 days=$(yq -r '.dependabot.active_days // 90' "$cfg")
 since=$(date -u -d "-$days days" +%FT%TZ)
