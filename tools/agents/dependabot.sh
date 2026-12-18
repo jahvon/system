@@ -6,6 +6,8 @@
 # short comment per head commit and stays open for Jahvon. No Claude calls.
 #   DRY_RUN  true to print what would happen
 set -euo pipefail
+# flow forces color, which makes gh color its --json output and breaks jq
+unset CLICOLOR_FORCE FORCE_COLOR
 
 here="$(cd "$(dirname "$0")" && pwd)"
 cfg="$here/coordinator.yaml"

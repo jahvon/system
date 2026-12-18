@@ -2,6 +2,8 @@
 # Coordinator status on this machine: what is running, what is pending, what has run, and the
 # running log. LINES sets how much of the log to show (default 30).
 set -euo pipefail
+# flow forces color, which makes gh color its --json output and breaks jq
+unset CLICOLOR_FORCE FORCE_COLOR
 here="$(cd "$(dirname "$0")" && pwd)"
 dir="${STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/agent-coordinator}"
 shopt -s nullglob
