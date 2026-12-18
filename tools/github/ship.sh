@@ -101,13 +101,14 @@ fi
 url=$(gh pr view "$pr" -R "$repo" --json url -q .url)
 say "$url"
 
-# One line per check on the PR head: "<pass|skip|pending|fail> <name> <url>"; first line is the head sha
+# One line per check on the PR head: "<pass|skip|pending|cancel|fail> <name> <url>"; first line is the head sha
 checks() {
   gh pr view "$pr" -R "$repo" --json headRefOid,statusCheckRollup --jq '
     .headRefOid, (.statusCheckRollup[] |
       if .__typename == "CheckRun" then
         (if .status != "COMPLETED" then "pending"
          elif .conclusion == "SUCCESS" then "pass"
+         elif .conclusion == "CANCELLED" then "cancel"
          elif (.conclusion == "NEUTRAL" or .conclusion == "SKIPPED") then "skip"
          else "fail" end) + " " + .name + " " + (.detailsUrl // "")
       else
@@ -136,6 +137,27 @@ while :; do
       done
       echo "[RED] CI failed on $url; not merging" >&2
       exit 3
+    fi
+    # A cancelled job is often a runner that never came. Re-run it once, unless a newer run on the
+    # branch is going (workflow concurrency cancels older runs, and the newer one decides)
+    if echo "$rows" | grep -q '^cancel '; then
+      for id in $(echo "$rows" | grep '^cancel ' | sed -n 's|.*/actions/runs/\([0-9]*\).*|\1|p' | sort -u); do
+        newer=$(gh run list -R "$repo" --branch "$branch" --json databaseId,status \
+          -q "[.[] | select(.databaseId > $id and .status != \"completed\")] | length")
+        if [ "$newer" != 0 ]; then
+          say "run $id was cancelled, and a newer run on $branch is going; waiting for that"
+        elif echo " ${reran:-} " | grep -q " $id "; then
+          echo "[RED] run $id was cancelled again after a re-run on $url; not merging" >&2
+          exit 3
+        else
+          gh run rerun "$id" -R "$repo" --failed > /dev/null && reran="${reran:-} $id"
+          say "run $id was cancelled; re-ran its failed and cancelled jobs once"
+        fi
+      done
+      greens=0
+      [ "$(date +%s)" -lt "$deadline" ] || { echo "[PENDING] CI still running on $url after ${TIMEOUT:-30}m" >&2; exit 4; }
+      sleep 15
+      continue
     fi
     # Jobs behind `needs:` and late workflows aren't in the rollup yet, so also require every run on
     # the commit to be finished, and the result to hold for two polls in a row

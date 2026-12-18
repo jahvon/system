@@ -13,7 +13,8 @@ executables:
       wait for CI on the pushed commit. With --merge, mark the PR ready and squash-merge it once every
       check is green and the merge policy allows. Refuses the default branch, a branch whose PR already
       merged, a push that isn't a fast-forward, red or missing CI, a stacked PR, and merges during quiet
-      hours (23:00-08:00 ET). A new PR needs --body-file written to the repo's PR template.
+      hours (23:00-08:00 ET). A cancelled CI run is re-run once, unless a newer run on the branch is
+      going. A new PR needs --body-file written to the repo's PR template.
 
       Merge policy: repos of the owners in ship-policy.yaml merge on green (auto); all others are
       on-ask. A repo's .ship.yaml on its default branch can set `merge: on-ask` or list deploy paths
