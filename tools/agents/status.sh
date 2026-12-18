@@ -28,10 +28,12 @@ if [ -f "$dir/queue.json" ]; then
   jq -r --argjson held "$(jq '[.[].id]' <<< "$tickets")" \
     '.tickets[] | select(.id as $i | $held | index($i) | not) | "  \(.id)  [\(.project)]  \(.title)"' "$dir/queue.json"
 fi
-echo "  Dependabot PRs open:"
-for repo in $(yq -r '(.dependabot.repos // .projects | .[])' "$here/coordinator.yaml" | sort -u); do
-  gh pr list -R "$repo" --author app/dependabot --json url,title -q '.[] | "  \(.url)  \(.title)"' 2> /dev/null || true
-done
+echo "  Dependabot PRs open in active repos:"
+owners=$(yq -r '.dependabot.owners | map("--owner=" + .) | join(" ")' "$here/coordinator.yaml")
+# shellcheck disable=SC2086
+gh search prs --author app/dependabot $owners --state open --limit 200 --json repository,url,title 2> /dev/null |
+  jq -r --arg active "$("$here/repos.sh" 2> /dev/null)" \
+    '.[] | select(.repository.nameWithOwner as $r | $active | split("\n") | index($r)) | "  \(.url)  \(.title)"' || true
 
 echo
 echo "== Has run (newest first)"

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Dependabot PRs in the coordinator's repos. A PR ships through git:ship --merge, with the
+# Dependabot PRs in every active repo of Jahvon's owners (repos.sh). A PR ships through git:ship --merge, with the
 # authorization in coordinator.yaml, when CI is green, every update is patch or minor (or it is a
 # security update, whatever the version), and every file under a .ship.yaml deploy path was built
 # on the PR by the check that coordinator.yaml's site_builds names for it. Everything else gets one
@@ -27,7 +27,10 @@ fi
 bump() {
   local a=${1#v} b=${2#v}
   [[ $a =~ ^[0-9]+(\.[0-9]+)* && $b =~ ^[0-9]+(\.[0-9]+)* ]] || { echo unknown; return; }
+  local full_a=$a full_b=$b
   a=${a%%[!0-9.]*} b=${b%%[!0-9.]*}
+  # Same version core, different suffix: a prerelease move (alpha.7 -> alpha.18) can break anything
+  [ "$a" != "$b" ] || [ "$full_a" = "$full_b" ] || { echo unknown; return; }
   IFS=. read -r a1 a2 _ <<< "$a"
   IFS=. read -r b1 b2 _ <<< "$b"
   if [ "$a1" != "$b1" ]; then echo major
@@ -44,7 +47,13 @@ note() { # note <repo> <pr> <sha> <reasons>: one short comment per head commit, 
   log "$repo#$pr: commented: $reasons"
 }
 
-for repo in $(yq -r '(.dependabot.repos // .projects | .[])' "$cfg" | sort -u); do
+# One search finds open Dependabot PRs across the owners; only active repos are worked
+owners=$(yq -r '.dependabot.owners | map("--owner=" + .) | join(" ")' "$cfg")
+# shellcheck disable=SC2086
+with_prs=$(gh search prs --author app/dependabot $owners --state open --limit 200 \
+  --json repository -q '.[].repository.nameWithOwner' | sort -u)
+active=$("$here/repos.sh")
+for repo in $(comm -12 <(echo "$with_prs") <(echo "$active")); do
   checkout="$REPOS_ROOT/$repo"
   default=$(gh repo view "$repo" --json defaultBranchRef -q .defaultBranchRef.name)
   ask_paths=$(gh api "repos/$repo/contents/.ship.yaml?ref=$default" -q .content 2> /dev/null | base64 -d 2> /dev/null |
@@ -53,12 +62,14 @@ for repo in $(yq -r '(.dependabot.repos // .projects | .[])' "$cfg" | sort -u); 
   # package and manifest it changes
   security_groups=$(gh api "repos/$repo/contents/.github/dependabot.yml?ref=$default" -q .content 2> /dev/null |
     base64 -d 2> /dev/null | yq -r '.updates[].groups | select(. != null) | to_entries | .[] | select(.value.applies-to == "security-updates") | .key' 2> /dev/null || true)
-  alerts=$(gh api "repos/$repo/dependabot/alerts?state=open&per_page=100" \
-    -q '[.[] | {pkg: .dependency.package.name, manifest: .dependency.manifest_path, ghsa: .security_advisory.ghsa_id}]' 2> /dev/null || echo '[]')
+  # Repos with alerts off answer with an error object; treat that as no alerts
+  alerts=$(gh api "repos/$repo/dependabot/alerts?state=open&per_page=100" 2> /dev/null |
+    jq -c 'if type == "array" then [.[] | {pkg: .dependency.package.name, manifest: .dependency.manifest_path,
+      ghsa: .security_advisory.ghsa_id}] else [] end' 2> /dev/null || echo '[]')
   builds=$(r="$repo" yq -o=json '.dependabot.site_builds[strenv(r)] // {}' "$cfg")
   prs=$(gh pr list -R "$repo" --author app/dependabot --state open \
     --json number,title,body,headRefName,headRefOid,labels,files)
-  [ "$(jq length <<< "$prs")" -gt 0 ] || { log "$repo: no open Dependabot PRs"; continue; }
+  [ "$(jq length <<< "$prs")" -gt 0 ] || continue
 
   while IFS= read -r p; do
     n=$(jq -r .number <<< "$p")
@@ -132,6 +143,10 @@ for repo in $(yq -r '(.dependabot.repos // .projects | .[])' "$cfg" | sort -u); 
     if [ "$DRY_RUN" = true ]; then log "$repo#$n: safe${security:+ (security: $security)}; would ship with --merge"; continue; fi
     [ -n "$auth" ] || { log "$repo#$n: safe, but no dependabot.authorization in coordinator.yaml; left open"; continue; }
 
+    if ! git -C "$checkout" rev-parse --git-dir > /dev/null 2>&1; then
+      gh repo clone "$repo" "$checkout" -- -q --filter=blob:none || { log "$repo#$n: could not clone $repo"; continue; }
+      log "$repo: cloned to $checkout"
+    fi
     wt="$checkout/.claude/worktrees/dependabot-$n"
     git -C "$checkout" fetch -q origin "$head"
     git -C "$checkout" worktree add -q --force -B "$head" "$wt" FETCH_HEAD

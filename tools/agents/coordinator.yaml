@@ -14,11 +14,16 @@ limits:
   max_open: 4            # tickets held (working, waiting on CI or on Jahvon) before new ones start
   worker_budget_usd: 25  # per agent step
   follow_ups: 2          # new Linear tickets one ticket's agents may open
-# Dependabot PRs in the repos above (dependabot.sh, run at the start of every pass)
+# Dependabot PRs (dependabot.sh, run at the start of every pass)
 dependabot:
   enabled: true
-  # Repos whose Dependabot PRs the coordinator merges or comments on
-  repos: [flowexec/flow, flowexec/mochi]
+  # Covered repos are discovered (repos.sh): every non-fork, non-archived repo of these owners with a
+  # default-branch commit in the last active_days, plus include, minus exclude
+  owners: [jahvon, flowexec]
+  active_days: 90
+  include: []
+  exclude:
+    - jahvon/ship-sandbox  # git:ship's end-to-end test fixture
   # Deploy paths (.ship.yaml ask_paths) a Dependabot PR may ship through, and the PR check that must
   # build them. Paths not listed, such as worker/ and the deploy workflows, always wait for Jahvon.
   site_builds:
