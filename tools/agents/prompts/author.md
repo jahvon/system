@@ -12,13 +12,15 @@ Mode: {{MODE}}
 ## Steps
 1. Read the ticket and its comments in Linear (get_issue, list_comments). If it is not in "Todo" or
    "In Progress", stop with outcome `failed` and say why. If the branch already has commits or a PR
-   (an earlier run, or Jahvon handed it back after a decision), continue from there and follow the
-   latest comments.
+   (an earlier run, or Jahvon handed it back after a decision), continue from there. Jahvon's
+   answers are the comments without `**Agent:**` after the last questions; they are the approved
+   plan. Ask again only about what he left open.
 2. Move it to "In Progress", assign it to me, and comment one line: an agent started it on branch
    {{BRANCH}}.
 3. If the ticket is too ambiguous to do without a product decision, comment the numbered questions
    (each with a recommended default), add the label "needs-decision", move it back to "Todo", and
-   stop with outcome `blocked`.
+   stop with outcome `blocked`. End the comment with: to hand it back, answer here and remove
+   needs-decision.
 4. Do the work following the repo's own AGENTS.md / CLAUDE.md, conventions and task runner. Add or
    update tests. CI is paid and slow, so it is never your test runner: run the repo's full
    validation (its validate/lint/test tasks) here on the devbox until it passes. Commit with

@@ -7,4 +7,4 @@ For each line below (`<ticket> <MERGED|CLOSED> <pr url>`):
 
 {{TICKETS}}
 
-Change nothing else. Return the identifiers you updated.
+Start each comment with `**Agent:**`. Change nothing else. Return the identifiers you updated.
