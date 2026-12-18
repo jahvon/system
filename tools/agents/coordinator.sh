@@ -74,7 +74,8 @@ render() { # render <template> KEY=value...: fills {{KEY}} placeholders
   text=$(cat "$1")
   shift
   local kv
-  for kv in "$@"; do text=${text//"{{${kv%%=*}}}"/${kv#*=}}; done
+  # The replacement is quoted: bash 5.2 otherwise expands & in it to the matched text
+  for kv in "$@"; do text=${text//"{{${kv%%=*}}}"/"${kv#*=}"}; done
   printf '%s\n' "$text"
 }
 
@@ -188,7 +189,8 @@ run_ticket() {
   repo=$(jq -r .repo <<< "$s")
   body="$STATE_DIR/tickets/$id.pr.md"
   [ -d "$wt" ] || { fail_ticket "$id" "worktree $wt is gone"; return 0; }
-  local common=("TICKET=$id" "TITLE=$(jq -r .title <<< "$s")" "REPO=$repo" "BRANCH=$(jq -r .branch <<< "$s")" "BODY_FILE=$body")
+  local common=("TICKET=$id" "TITLE=$(jq -r .title <<< "$s")" "REPO=$repo" "BRANCH=$(jq -r .branch <<< "$s")" "BODY_FILE=$body"
+    "RULES=$(cat "$here/prompts/rules.md")")
   local worker_tools=(--allowedTools "${linear_read[@]}" "${linear_write[@]}" mcp__claude_ai_Linear__list_comments)
 
   if [ "$mode" != resume-ship ]; then
@@ -238,7 +240,7 @@ run_ticket() {
       jq -e .user_facing <<< "$res" > /dev/null && save_state "$id" '.user_facing = true'
       prior="This is the second and last review. The first review's findings were:
 $findings
-The author's response is in the \`## Review notes\` section of $body. Judge whether each blocking finding is fixed or convincingly explained; do not re-raise what is settled, and raise new problems only if the fixes introduced them."
+The author's answer to each finding is in $body.review. Judge whether each blocking finding is fixed or convincingly explained; do not re-raise what is settled, and raise new problems only if the fixes introduced them."
     done
   fi
 
@@ -248,6 +250,8 @@ The author's response is in the \`## Review notes\` section of $body. Judge whet
   [ "$mode" = resume-ship ] || ship_args+=(--resume "$(jq -r .session <<< "$s")")
   res=$(step "$id" ship "$ship_schema" "$(render "$here/prompts/ship.md" "${common[@]}" "REDS=$(jq -r '.reds // 0' <<< "$s")" \
     "USER_FACING=$([ "$uf" = true ] && echo yes || echo no)" "FOLLOW_UP_CAP=$follow_up_cap" \
+    "REVIEW=$(for f in "$STATE_DIR/tickets/$id".review?.json; do [ -f "$f" ] && jq -r --arg r "${f: -6:1}" \
+      '"review \($r): \(.verdict), \([.findings[] | select(.severity == "blocking")] | length) blocking: \(.summary | gsub("\n"; " "))"' "$f"; done)" \
     "FOLLOW_UPS=$(sort -u "$STATE_DIR/tickets/$id.followups" 2> /dev/null || true)" \
     "MODE=$([ "$mode" = resume-ship ] && echo "resume: a previous run left it at '$(jq -r .status <<< "$s")'; pick up from the PR" || echo new)")" \
     "${ship_args[@]}") || { fail_ticket "$id" "ship exited without a result; see the run log"; return 0; }
