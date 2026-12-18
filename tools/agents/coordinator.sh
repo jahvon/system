@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# One coordinator pass: pick agent-ready Linear tickets, run a headless Claude worker per ticket in
-# its own worktree, ship through git:ship, and record each ticket's outcome.
+# One coordinator pass: pick agent-ready Linear tickets, run headless Claude per ticket in its own
+# worktree (author, then an independent review with one fix round), ship through git:ship, and record
+# each ticket's outcome. Dependabot PRs are handled alongside by dependabot.sh.
 #   TICKET     work only this ticket (it must still qualify), e.g. DEV-51
 #   DRY_RUN    true to pick and print the plan without starting workers or writing Linear
 #   MAX_PARALLEL / MAX_OPEN override coordinator.yaml
@@ -27,6 +28,11 @@ fi
 
 exec 9> "$STATE_DIR/lock"
 flock -n 9 || { log "another pass is running"; exit 0; }
+
+# Dependabot PRs take no worker slot and no Claude call; they run alongside the tickets
+COORDINATOR_LOCKED=1 DRY_RUN="$DRY_RUN" STATE_DIR="$STATE_DIR" REPOS_ROOT="$REPOS_ROOT" \
+  "$here/dependabot.sh" 2>&1 | tee -a "$run_log" >&2 &
+dependabot_pid=$!
 
 team=$(yq -r '.linear.team' "$cfg")
 ready=$(yq -r '.linear.ready_label' "$cfg")
@@ -131,36 +137,121 @@ log "picked: $(jq -r 'map(.id) | join(", ") | if . == "" then "none" else . end'
 if [ "$DRY_RUN" = true ]; then
   jq -r '.[] | "  would start \(.id) [\(.project)] \(.title) on \(.branch)"' <<< "$picked" | tee -a "$run_log"
   for id in "${resume[@]}"; do log "  would resume $id ($(state "$id" | jq -r .status))"; done
+  wait "$dependabot_pid" || true
   exit 0
 fi
 
-worker_schema='{"type":"object","properties":{"outcome":{"type":"string","enum":["merged","on-ask","waiting-ci","merge-queued","stopped-red","blocked","failed"]},"pr_url":{"type":"string"},"reds":{"type":"integer"},"summary":{"type":"string"}},"required":["outcome","pr_url","reds","summary"]}'
+author_schema='{"type":"object","properties":{"outcome":{"type":"string","enum":["ready","blocked","failed"]},"user_facing":{"type":"boolean"},"user_facing_reason":{"type":"string"},"summary":{"type":"string"}},"required":["outcome","user_facing","summary"]}'
+review_schema='{"type":"object","properties":{"verdict":{"type":"string","enum":["pass","fail"]},"criteria":{"type":"array","items":{"type":"object","properties":{"criterion":{"type":"string"},"met":{"type":"boolean"}},"required":["criterion","met"]}},"findings":{"type":"array","items":{"type":"object","properties":{"severity":{"type":"string","enum":["blocking","minor"]},"file":{"type":"string"},"line":{"type":"integer"},"problem":{"type":"string"},"fix":{"type":"string"}},"required":["severity","problem"]}},"user_facing":{"type":"boolean"},"user_facing_reason":{"type":"string"},"summary":{"type":"string"}},"required":["verdict","criteria","findings","user_facing","summary"]}'
+ship_schema='{"type":"object","properties":{"outcome":{"type":"string","enum":["merged","on-ask","waiting-ci","merge-queued","stopped-red","needs-decision","failed"]},"pr_url":{"type":"string"},"reds":{"type":"integer"},"summary":{"type":"string"}},"required":["outcome","pr_url","reds","summary"]}'
+# The reviewer reads code and Linear only
+review_deny=(Edit Write NotebookEdit "Bash(git commit *)" "Bash(git checkout *)" "Bash(git switch *)" "Bash(git reset *)"
+  "Bash(git stash *)" "Bash(git restore *)" "Bash(git rebase *)" "Bash(flow exec system/git:ship *)" "${linear_write[@]}")
 
-# run_worker <id> <mode>: the ticket's state file already holds repo, branch, worktree and title
-run_worker() {
-  local id=$1 mode=$2 s wt out outcome
+# step <id> <name> <schema> <prompt> [claude args]: one claude call in the ticket's worktree; adds its
+# cost to the ticket and prints .structured_output (empty on failure)
+step() {
+  local id=$1 name=$2 schema=$3 prompt=$4 wt out
+  shift 4
+  wt=$(state "$id" | jq -r .worktree)
+  out=$(cd "$wt" && claude_json "$id $name" "$schema" "$prompt" --max-budget-usd "$budget" "$@") || return 1
+  save_state "$id" '.cost_usd = ((.cost_usd // 0) + $c) | .session = (if $n == "review" then .session else $sid end)' \
+    --argjson c "$(jq -r '.total_cost_usd // 0' <<< "$out")" --arg sid "$(jq -r '.session_id // ""' <<< "$out")" \
+    --arg n "${name%% *}"
+  jq -c .structured_output <<< "$out"
+}
+
+fail_ticket() { save_state "$1" '.status = "failed" | .summary = $s' --arg s "$2"; log "$1: failed: $2"; }
+
+# Label the PR on GitHub; the label is created in the repo on first use
+label_pr() {
+  local repo=$1 pr=$2 label=$3 color=$4 desc=$5
+  gh label create "$label" -R "$repo" --color "$color" --description "$desc" > /dev/null 2>&1 || true
+  # REST, because `gh pr edit` fails on repos that still answer for Projects (classic)
+  gh api -X POST "repos/$repo/issues/${pr##*/}/labels" -f "labels[]=$label" > /dev/null 2>> "$run_log" ||
+    log "could not label $pr $label"
+}
+
+# run_ticket <id> <mode>: author -> independent review (one fix round) -> ship, or needs-decision.
+# A ticket left waiting on CI or quiet hours resumes straight at ship.
+run_ticket() {
+  local id=$1 mode=$2 s wt repo res verdict uf round findings body outcome
   s=$(state "$id")
   wt=$(jq -r .worktree <<< "$s")
-  [ -d "$wt" ] || { save_state "$id" '.status = "failed" | .summary = "worktree is gone"'; log "$id: worktree $wt is gone"; return 0; }
-  log "$id: $mode in $wt"
-  out=$(cd "$wt" && claude_json "$id" "$worker_schema" "$(render "$here/prompts/worker.md" "TICKET=$id" \
-    "TITLE=$(jq -r .title <<< "$s")" "REPO=$(jq -r .repo <<< "$s")" "BRANCH=$(jq -r .branch <<< "$s")" \
-    "MODE=$mode" "REDS=$(jq -r '.reds // 0' <<< "$s")")" \
-    --max-budget-usd "$budget" --allowedTools "Bash(flow exec system/git:ship *)" "${linear_read[@]}" \
-    "${linear_write[@]}" mcp__claude_ai_Linear__list_comments --disallowedTools "${deny[@]}") || {
-    save_state "$id" '.status = "failed" | .summary = "worker exited without a result; see the run log"'
-    return 0
-  }
-  outcome=$(jq -r .structured_output.outcome <<< "$out")
-  # A first red that was fixed and is waiting again stays resumable; red-once marks a worker cut off mid-fix
-  save_state "$id" '.status = $o | .pr = (if $pr == "" then .pr else $pr end) | .reds = $r | .summary = $sum
-    | .cost_usd = ((.cost_usd // 0) + $c) | .runs = ((.runs // 0) + 1)' \
-    --arg o "$outcome" --arg pr "$(jq -r .structured_output.pr_url <<< "$out")" \
-    --argjson r "$(jq -r .structured_output.reds <<< "$out")" --arg sum "$(jq -r .structured_output.summary <<< "$out")" \
-    --argjson c "$(jq -r '.total_cost_usd // 0' <<< "$out")"
-  log "$id: $outcome: $(jq -r .structured_output.summary <<< "$out" | tr '\n' ' ')"
+  repo=$(jq -r .repo <<< "$s")
+  body="$STATE_DIR/tickets/$id.pr.md"
+  [ -d "$wt" ] || { fail_ticket "$id" "worktree $wt is gone"; return 0; }
+  local common=("TICKET=$id" "TITLE=$(jq -r .title <<< "$s")" "REPO=$repo" "BRANCH=$(jq -r .branch <<< "$s")" "BODY_FILE=$body")
+  local worker_tools=(--allowedTools "${linear_read[@]}" "${linear_write[@]}" mcp__claude_ai_Linear__list_comments)
+
+  if [ "$mode" != resume-ship ]; then
+    log "$id: author ($mode) in $wt"
+    res=$(step "$id" author "$author_schema" "$(render "$here/prompts/author.md" "${common[@]}" "MODE=$mode")" \
+      "${worker_tools[@]}" --disallowedTools "${deny[@]}" "Bash(flow exec system/git:ship *)") ||
+      { fail_ticket "$id" "author exited without a result; see the run log"; return 0; }
+    outcome=$(jq -r .outcome <<< "$res")
+    save_state "$id" '.summary = $s | .user_facing = $uf' --arg s "$(jq -r .summary <<< "$res")" --argjson uf "$(jq .user_facing <<< "$res")"
+    if [ "$outcome" != ready ]; then
+      save_state "$id" '.status = $o' --arg o "$outcome"
+      log "$id: author $outcome: $(jq -r .summary <<< "$res" | tr '\n' ' ')"
+      return 0
+    fi
+    local sid base prior=""
+    sid=$(state "$id" | jq -r .session)
+    base=$(git -C "$wt" symbolic-ref -q --short refs/remotes/origin/HEAD 2> /dev/null | sed 's|^origin/||' || true)
+    for round in 1 2; do
+      res=$(step "$id" "review $round" "$review_schema" "$(render "$here/prompts/review.md" "TICKET=$id" "REPO=$repo" \
+        "BASE=${base:-main}" "ROUND=$round" "PRIOR=$prior")" --allowedTools "${linear_read[@]}" mcp__claude_ai_Linear__list_comments \
+        --disallowedTools "${deny[@]}" "${review_deny[@]}") || { fail_ticket "$id" "review $round exited without a result"; return 0; }
+      printf '%s\n' "$res" > "$STATE_DIR/tickets/$id.review$round.json"
+      verdict=$(jq -r .verdict <<< "$res")
+      findings=$(jq -r '.findings[] | "- [\(.severity)] \(.file // "")\(if .line then ":\(.line)" else "" end) \(.problem) Expected: \(.fix // "-")"' <<< "$res")
+      jq -e .user_facing <<< "$res" > /dev/null && save_state "$id" '.user_facing = true'
+      save_state "$id" '.review = $v' --arg v "round $round: $verdict"
+      log "$id: review $round: $verdict ($(jq '[.findings[] | select(.severity == "blocking")] | length' <<< "$res") blocking)"
+      [ "$verdict" = fail ] || break
+      if [ "$round" = 2 ]; then
+        uf=$(state "$id" | jq -r '.user_facing // false')
+        res=$(step "$id" needs-decision "$ship_schema" "$(render "$here/prompts/needs-decision.md" "${common[@]}" \
+          "FINDINGS=$findings" "UF_LABEL=$([ "$uf" = true ] && echo 'and the label "user-facing"')")" --resume "$sid" \
+          --allowedTools "Bash(flow exec system/git:ship *)" "${worker_tools[@]:1}" \
+          --disallowedTools "${deny[@]}" "Bash(flow exec system/git:ship *--merge*)") ||
+          { fail_ticket "$id" "needs-decision handoff exited without a result"; return 0; }
+        save_state "$id" '.status = "needs-decision" | .pr = $pr | .summary = $s' --arg pr "$(jq -r .pr_url <<< "$res")" --arg s "$(jq -r .summary <<< "$res")"
+        [ "$uf" != true ] || [ -z "$(jq -r .pr_url <<< "$res")" ] ||
+          label_pr "$repo" "$(jq -r .pr_url <<< "$res")" user-facing F2C94C "Changes user-visible output, exit codes, UI or config"
+        log "$id: needs-decision after two failed reviews"
+        return 0
+      fi
+      res=$(step "$id" fix "$author_schema" "$(render "$here/prompts/fix.md" "${common[@]}" "FINDINGS=$findings")" --resume "$sid" \
+        "${worker_tools[@]}" --disallowedTools "${deny[@]}" "Bash(flow exec system/git:ship *)") ||
+        { fail_ticket "$id" "fix round exited without a result"; return 0; }
+      [ "$(jq -r .outcome <<< "$res")" = ready ] || { fail_ticket "$id" "fix round: $(jq -r .summary <<< "$res")"; return 0; }
+      jq -e .user_facing <<< "$res" > /dev/null && save_state "$id" '.user_facing = true'
+      prior="This is the second and last review. The first review's findings were:
+$findings
+The author's response is in the \`## Review notes\` section of $body. Judge whether each blocking finding is fixed or convincingly explained; do not re-raise what is settled, and raise new problems only if the fixes introduced them."
+    done
+  fi
+
+  s=$(state "$id")
+  uf=$(jq -r '.user_facing // false' <<< "$s")
+  local ship_args=(--allowedTools "Bash(flow exec system/git:ship *)" "${worker_tools[@]:1}" --disallowedTools "${deny[@]}")
+  [ "$mode" = resume-ship ] || ship_args+=(--resume "$(jq -r .session <<< "$s")")
+  res=$(step "$id" ship "$ship_schema" "$(render "$here/prompts/ship.md" "${common[@]}" "REDS=$(jq -r '.reds // 0' <<< "$s")" \
+    "USER_FACING=$([ "$uf" = true ] && echo yes || echo no)" \
+    "MODE=$([ "$mode" = resume-ship ] && echo "resume: a previous run left it at '$(jq -r .status <<< "$s")'; pick up from the PR" || echo new)")" \
+    "${ship_args[@]}") || { fail_ticket "$id" "ship exited without a result; see the run log"; return 0; }
+  outcome=$(jq -r .outcome <<< "$res")
+  save_state "$id" '.status = $o | .pr = (if $pr == "" then .pr else $pr end) | .reds = $r | .summary = $sum | .runs = ((.runs // 0) + 1)' \
+    --arg o "$outcome" --arg pr "$(jq -r .pr_url <<< "$res")" --argjson r "$(jq -r .reds <<< "$res")" --arg sum "$(jq -r .summary <<< "$res")"
+  log "$id: $outcome: $(jq -r .summary <<< "$res" | tr '\n' ' ')"
+  s=$(state "$id")
+  if [ "$uf" = true ] && [ -n "$(jq -r '.pr // ""' <<< "$s")" ]; then
+    label_pr "$repo" "$(jq -r .pr <<< "$s")" user-facing F2C94C "Changes user-visible output, exit codes, UI or config"
+  fi
   if [ "$outcome" = merged ]; then
-    local checkout="$REPOS_ROOT/$(jq -r .repo <<< "$s")"
+    local checkout="$REPOS_ROOT/$repo"
     git -C "$checkout" worktree remove "$wt" 2>> "$run_log" && log "$id: removed worktree $wt" || true
     git -C "$checkout" branch -D "$(jq -r .branch <<< "$s")" > /dev/null 2>> "$run_log" || true
   fi
@@ -171,7 +262,12 @@ throttle() { while [ "$(jobs_running)" -ge "$max_parallel" ]; do wait -n || true
 
 for id in "${resume[@]}"; do
   throttle
-  run_worker "$id" "resume: a previous run left it at '$(state "$id" | jq -r .status)'; pick up from the PR" &
+  # A worker cut off before shipping redoes the author and review steps on its branch
+  if [ "$(state "$id" | jq -r .status)" = working ]; then
+    run_ticket "$id" "continue: an earlier run was cut off; pick up from the commits already on the branch" &
+  else
+    run_ticket "$id" resume-ship &
+  fi
 done
 
 while IFS=$'\t' read -r id title project branch; do
@@ -189,7 +285,7 @@ while IFS=$'\t' read -r id title project branch; do
   save_state "$id" '.id = $id | .title = $t | .repo = $r | .branch = $b | .worktree = $w | .status = "working" | .reds = 0
     | .started = (now | todate)' --arg id "$id" --arg t "$title" --arg r "$repo" --arg b "$branch" --arg w "$wt"
   throttle
-  run_worker "$id" "new" &
+  run_ticket "$id" "new" &
 done < <(jq -r '.[] | [.id, .title, .project, .branch] | @tsv' <<< "$picked")
 
 wait
