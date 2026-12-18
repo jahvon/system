@@ -1,9 +1,10 @@
 [Unit]
-Description=Agent coordinator pass: Linear agent-ready tickets to shipped PRs (headless Claude Code)
+Description=Agent coordinator pass: Linear agent-ready tickets and Dependabot PRs to shipped PRs
 After=network-online.target
 
 [Service]
 Type=oneshot
 Environment=PATH=%h/.local/bin:%h/.local/share/mise/shims:%h/.mochi/bin:/usr/local/bin:/usr/bin:/bin
-ExecStart=@COORDINATOR@
+# Through flow, so every pass is in flow's run history and shows in Mochi
+ExecStart=%h/.local/bin/flow run system/agents:coordinator
 TimeoutStartSec=3h

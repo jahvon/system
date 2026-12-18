@@ -86,8 +86,8 @@ flow template generate <name> --template module   # new Go module scaffold
 flow run agents:coordinator -- --dry-run=true   # what the next pass would pick
 flow run agents:coordinator -- --ticket=DEV-51  # one supervised pass on a single ticket
 flow run agents:dependabot -- --dry-run=true    # which Dependabot PRs would merge or wait on you
-flow show agents:coordinator                    # held tickets, reviews, CI reds, cost, PRs
-flow setup agents:coordinator -- --enable=true  # systemd timer, 5 passes a day outside quiet hours
+flow show agents:coordinator                    # running, pending, has run, running log
+flow setup agents:coordinator -- --enable=true  # systemd timer at the `schedule` times (09:00, 15:00 ET)
 
 # Editors and notes
 flow open vscode

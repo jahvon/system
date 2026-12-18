@@ -18,7 +18,8 @@ REPOS_ROOT="${REPOS_ROOT:-$HOME/workspaces/github.com}"
 
 mkdir -p "$STATE_DIR/tickets" "$STATE_DIR/runs"
 run_log="$STATE_DIR/runs/$(date +%Y%m%dT%H%M%S).log"
-log() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$run_log" >&2; }
+# The running log ($STATE_DIR/coordinator.log) spans passes; each pass also keeps its own full log
+log() { printf '%s %s\n' "$(date '+%F %H:%M:%S')" "$*" | tee -a "$run_log" "$STATE_DIR/coordinator.log" >&2; }
 
 hour=$(TZ=America/New_York date +%-H)
 if [ "$DRY_RUN" != true ] && { [ "$hour" -ge 23 ] || [ "$hour" -lt 8 ]; }; then
@@ -31,7 +32,7 @@ flock -n 9 || { log "another pass is running"; exit 0; }
 
 # Dependabot PRs take no worker slot and no Claude call; they run alongside the tickets
 COORDINATOR_LOCKED=1 DRY_RUN="$DRY_RUN" STATE_DIR="$STATE_DIR" REPOS_ROOT="$REPOS_ROOT" \
-  "$here/dependabot.sh" 2>&1 | tee -a "$run_log" >&2 &
+  "$here/dependabot.sh" 2>&1 | tee -a "$run_log" "$STATE_DIR/coordinator.log" >&2 &
 dependabot_pid=$!
 
 team=$(yq -r '.linear.team' "$cfg")
@@ -41,6 +42,8 @@ projects=$(yq -r '.projects | keys | join(", ")' "$cfg")
 max_parallel="${MAX_PARALLEL:-$(yq -r '.limits.max_parallel' "$cfg")}"
 max_open="${MAX_OPEN:-$(yq -r '.limits.max_open' "$cfg")}"
 budget=$(yq -r '.limits.worker_budget_usd' "$cfg")
+follow_up_cap=$(yq -r '.limits.follow_ups // 2' "$cfg")
+log "pass start${TICKET:+ for $TICKET}$([ "$DRY_RUN" != true ] || echo ' (dry run)')"
 
 # Release and tag paths stay closed to every agent here; pushes and merges go through git:ship only
 deny=(
@@ -128,9 +131,11 @@ if [ "$room" -gt 0 ]; then
   held_list=$(IFS=,; echo "${held[*]}")
   pick_schema='{"type":"object","properties":{"tickets":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"title":{"type":"string"},"project":{"type":"string"},"branch":{"type":"string"}},"required":["id","title","project","branch"]}}},"required":["tickets"]}'
   out=$(claude_json pick "$pick_schema" "$(render "$here/prompts/pick.md" "TEAM=$team" "READY_LABEL=$ready" \
-    "PROJECTS=$projects" "SKIP_LABELS=$skip" "HELD=${held_list:-none}" "LIMIT=$room" "ONLY=$only")" \
+    "PROJECTS=$projects" "SKIP_LABELS=$skip" "HELD=${held_list:-none}" "ONLY=$only")" \
     --allowedTools "${linear_read[@]}" --disallowedTools "${deny[@]}" "${linear_write[@]}") || exit 1
-  picked=$(jq -c '.structured_output.tickets // []' <<< "$out")
+  queue=$(jq -c '.structured_output.tickets // []' <<< "$out")
+  [ -n "$TICKET" ] || jq '{updated: (now | todate), tickets: .}' <<< "$queue" > "$STATE_DIR/queue.json"
+  picked=$(jq -c --argjson n "$room" '.[:$n]' <<< "$queue")
 fi
 log "picked: $(jq -r 'map(.id) | join(", ") | if . == "" then "none" else . end' <<< "$picked")"
 
@@ -142,7 +147,7 @@ if [ "$DRY_RUN" = true ]; then
 fi
 
 author_schema='{"type":"object","properties":{"outcome":{"type":"string","enum":["ready","blocked","failed"]},"user_facing":{"type":"boolean"},"user_facing_reason":{"type":"string"},"summary":{"type":"string"}},"required":["outcome","user_facing","summary"]}'
-review_schema='{"type":"object","properties":{"verdict":{"type":"string","enum":["pass","fail"]},"criteria":{"type":"array","items":{"type":"object","properties":{"criterion":{"type":"string"},"met":{"type":"boolean"}},"required":["criterion","met"]}},"findings":{"type":"array","items":{"type":"object","properties":{"severity":{"type":"string","enum":["blocking","minor"]},"file":{"type":"string"},"line":{"type":"integer"},"problem":{"type":"string"},"fix":{"type":"string"}},"required":["severity","problem"]}},"user_facing":{"type":"boolean"},"user_facing_reason":{"type":"string"},"summary":{"type":"string"}},"required":["verdict","criteria","findings","user_facing","summary"]}'
+review_schema='{"type":"object","properties":{"verdict":{"type":"string","enum":["pass","fail"]},"criteria":{"type":"array","items":{"type":"object","properties":{"criterion":{"type":"string"},"met":{"type":"boolean"}},"required":["criterion","met"]}},"findings":{"type":"array","items":{"type":"object","properties":{"severity":{"type":"string","enum":["blocking","minor"]},"file":{"type":"string"},"line":{"type":"integer"},"problem":{"type":"string"},"fix":{"type":"string"}},"required":["severity","problem"]}},"user_facing":{"type":"boolean"},"user_facing_reason":{"type":"string"},"follow_ups":{"type":"array","items":{"type":"object","properties":{"title":{"type":"string"},"why":{"type":"string"}},"required":["title","why"]}},"summary":{"type":"string"}},"required":["verdict","criteria","findings","user_facing","follow_ups","summary"]}'
 ship_schema='{"type":"object","properties":{"outcome":{"type":"string","enum":["merged","on-ask","waiting-ci","merge-queued","stopped-red","needs-decision","failed"]},"pr_url":{"type":"string"},"reds":{"type":"integer"},"summary":{"type":"string"}},"required":["outcome","pr_url","reds","summary"]}'
 # The reviewer reads code and Linear only
 review_deny=(Edit Write NotebookEdit "Bash(git commit *)" "Bash(git checkout *)" "Bash(git switch *)" "Bash(git reset *)"
@@ -154,8 +159,10 @@ step() {
   local id=$1 name=$2 schema=$3 prompt=$4 wt out
   shift 4
   wt=$(state "$id" | jq -r .worktree)
-  out=$(cd "$wt" && claude_json "$id $name" "$schema" "$prompt" --max-budget-usd "$budget" "$@") || return 1
-  save_state "$id" '.cost_usd = ((.cost_usd // 0) + $c) | .session = (if $n == "review" then .session else $sid end)' \
+  save_state "$id" '.step = $n | .step_started = (now | todate)' --arg n "$name"
+  out=$(cd "$wt" && claude_json "$id $name" "$schema" "$prompt" --max-budget-usd "$budget" "$@") ||
+    { save_state "$id" 'del(.step, .step_started)'; return 1; }
+  save_state "$id" 'del(.step, .step_started) | .cost_usd = ((.cost_usd // 0) + $c) | .session = (if $n == "review" then .session else $sid end)' \
     --argjson c "$(jq -r '.total_cost_usd // 0' <<< "$out")" --arg sid "$(jq -r '.session_id // ""' <<< "$out")" \
     --arg n "${name%% *}"
   jq -c .structured_output <<< "$out"
@@ -204,6 +211,7 @@ run_ticket() {
         "BASE=${base:-main}" "ROUND=$round" "PRIOR=$prior")" --allowedTools "${linear_read[@]}" mcp__claude_ai_Linear__list_comments \
         --disallowedTools "${deny[@]}" "${review_deny[@]}") || { fail_ticket "$id" "review $round exited without a result"; return 0; }
       printf '%s\n' "$res" > "$STATE_DIR/tickets/$id.review$round.json"
+      jq -r '.follow_ups[]? | "- \(.title): \(.why)"' <<< "$res" >> "$STATE_DIR/tickets/$id.followups"
       verdict=$(jq -r .verdict <<< "$res")
       findings=$(jq -r '.findings[] | "- [\(.severity)] \(.file // "")\(if .line then ":\(.line)" else "" end) \(.problem) Expected: \(.fix // "-")"' <<< "$res")
       jq -e .user_facing <<< "$res" > /dev/null && save_state "$id" '.user_facing = true'
@@ -239,7 +247,8 @@ The author's response is in the \`## Review notes\` section of $body. Judge whet
   local ship_args=(--allowedTools "Bash(flow exec system/git:ship *)" "${worker_tools[@]:1}" --disallowedTools "${deny[@]}")
   [ "$mode" = resume-ship ] || ship_args+=(--resume "$(jq -r .session <<< "$s")")
   res=$(step "$id" ship "$ship_schema" "$(render "$here/prompts/ship.md" "${common[@]}" "REDS=$(jq -r '.reds // 0' <<< "$s")" \
-    "USER_FACING=$([ "$uf" = true ] && echo yes || echo no)" \
+    "USER_FACING=$([ "$uf" = true ] && echo yes || echo no)" "FOLLOW_UP_CAP=$follow_up_cap" \
+    "FOLLOW_UPS=$(sort -u "$STATE_DIR/tickets/$id.followups" 2> /dev/null || true)" \
     "MODE=$([ "$mode" = resume-ship ] && echo "resume: a previous run left it at '$(jq -r .status <<< "$s")'; pick up from the PR" || echo new)")" \
     "${ship_args[@]}") || { fail_ticket "$id" "ship exited without a result; see the run log"; return 0; }
   outcome=$(jq -r .outcome <<< "$res")
@@ -289,4 +298,4 @@ while IFS=$'\t' read -r id title project branch; do
 done < <(jq -r '.[] | [.id, .title, .project, .branch] | @tsv' <<< "$picked")
 
 wait
-log "pass done; log $run_log"
+log "pass done; full log $run_log"

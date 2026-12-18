@@ -49,16 +49,24 @@ executables:
 
   - verb: show
     name: coordinator
-    description: Tickets the coordinator holds or finished, with status, CI reds, cost and PR, plus the next pass
+    description: |
+      What the coordinator is running now (pass and each ticket's step), what is pending (held
+      tickets, the agent-ready queue, open Dependabot PRs), what has run, and the tail of its running
+      log. Passes run through flow, so each one's full output is also in Mochi's run history.
     exec:
+      args:
+        - flag: lines
+          envKey: LINES
+          type: int
+          default: "30"
       cmd: ./status.sh
 
   - verb: setup
     name: coordinator
     description: |
-      Install the coordinator's systemd user timer (08:10, 11:10, 14:10, 17:10, 20:10 ET). It stays
-      disabled unless `--enable=true`, which also turns off the old Saturday dependabot sweep timers;
-      `--disable=true` turns the coordinator off and the old sweeps back on. Linux only.
+      Install the coordinator's systemd user timer, one pass per `schedule` time in coordinator.yaml
+      (ET). Re-run after changing the schedule. It stays disabled unless `--enable=true`;
+      `--disable=true` turns it off. Linux only.
     exec:
       args:
         - flag: enable

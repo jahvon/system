@@ -7,13 +7,18 @@ linear:
 projects:
   Mochi: flowexec/mochi
   Flow OSS: flowexec/flow
+# Pass times, America/New_York; add or move entries to ramp up (re-run `flow setup agents:coordinator`)
+schedule: ["09:00", "15:00"]
 limits:
-  max_parallel: 2        # workers running at once
+  max_parallel: 2        # tickets worked at once
   max_open: 4            # tickets held (working, waiting on CI or on Jahvon) before new ones start
-  worker_budget_usd: 25  # per worker run
+  worker_budget_usd: 25  # per agent step
+  follow_ups: 2          # new Linear tickets one ticket's agents may open
 # Dependabot PRs in the repos above (dependabot.sh, run at the start of every pass)
 dependabot:
   enabled: true
+  # Repos whose Dependabot PRs the coordinator merges or comments on
+  repos: [flowexec/flow, flowexec/mochi]
   # Deploy paths (.ship.yaml ask_paths) a Dependabot PR may ship through, and the PR check that must
   # build them. Paths not listed, such as worker/ and the deploy workflows, always wait for Jahvon.
   site_builds:

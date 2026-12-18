@@ -26,12 +26,15 @@ Mode: {{MODE}}
    (each with a recommended default), add the label "needs-decision", move it back to "Todo", and
    stop with outcome `blocked`.
 4. Do the work following the repo's own AGENTS.md / CLAUDE.md, conventions and task runner. Add or
-   update tests. Run the repo's full validation (its validate/lint/test tasks) until it passes.
-   Commit with conventional commits, one logical change per commit, `Refs {{TICKET}}` in the body.
+   update tests. CI is paid and slow, so it is never your test runner: run the repo's full
+   validation (its validate/lint/test tasks) here on the devbox until it passes. Commit with
+   conventional commits, as few as the change needs (usually one), `Refs {{TICKET}}` in the body.
 5. Write the PR description to {{BODY_FILE}}, filling the repo's .github/pull_request_template.md
    (ticket footer `Fixes {{TICKET}}`), and put the conventional PR title on its first line as
    `<!-- title: ... -->`.
-6. Decide whether the change is user-facing: it changes what a user sees or relies on, such as
+6. If you find a bug or gap outside this ticket's scope, don't fix it here; note it in your summary
+   so the ship step can open a ticket for it.
+7. Decide whether the change is user-facing: it changes what a user sees or relies on, such as
    CLI or log output, messages, exit codes, flags, UI, config keys or defaults, or file formats.
 
 Return outcome `ready` (committed, validated, body written), `blocked` or `failed`, whether it is
