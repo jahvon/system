@@ -52,7 +52,7 @@ else
       hit=$(echo "$cfg" | yq -r '.ask_paths[]? // ""' | sed 's/\*\*/*/g' | while IFS= read -r pat; do
         [ -n "$pat" ] || continue
         echo "$changed" | while IFS= read -r f; do
-          case "$f" in $pat) echo "$f"; break ;; esac
+          case "$f" in ($pat) echo "$f"; break ;; esac
         done
       done | head -n 1)
       [ -z "$hit" ] || on_ask "$hit is an on-ask path in .ship.yaml"
