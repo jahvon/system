@@ -312,7 +312,7 @@ executables:
     description: Print the whole registry (servers, clusters, network) as JSON for scripts and agents. Read-only and offline.
     exec:
       dir: //tools/servers
-      cmd: yq -o=json . inventory.yaml
+      cmd: SERVERS_DIR=. . lib/registry.sh && yq -o=json . "$INVENTORY"
 
   - verb: apply
     name: ssh-config

@@ -99,8 +99,8 @@ executables:
   - verb: apply
     name: records
     description: |
-      Add a DNS record in Pi-hole for each server in the registry, like devbox.malik.haus, and for
-      each name in network.aliases, like sims.malik.haus. Safe to re-run. Leaves other records alone.
+      Add a DNS record in Pi-hole for each server in the registry, like devbox.<domain>, and for
+      each name in network.aliases, like sims.<domain>. Safe to re-run. Leaves other records alone.
     exec:
       dir: //tools/pihole
       cmd: ./pihole.sh records

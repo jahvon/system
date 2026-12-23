@@ -107,7 +107,7 @@ export FZF_DEFAULT_OPTS="--color=bg:-1,bg+:#232A2E,fg:#D3C6AA,fg+:#D3C6AA,hl:#7F
 _ws_repos() {
   setopt local_options extended_glob
   print -l "$FLOWEXEC"/*(N/) "$JAHVON"/*(N/) "$WORKSPACES"/github.com/^(flowexec|jahvon)/*(N/) \
-    "$WORKSPACES"/sandbox/*(N/) "$WORKSPACES"/git.malik.haus/*/*(N/)
+    "$WORKSPACES"/sandbox/*(N/) "$WORKSPACES"/git.*/*/*(N/)
 }
 ws() {
   local -a repos=(${(f)"$(_ws_repos)"})

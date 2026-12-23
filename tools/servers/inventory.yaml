@@ -1,18 +1,11 @@
 # Source of truth for machines, clusters, and the home network. Holds no secrets.
 # `kind: server` machines get an SSH alias and remote operations; `appliance` entries are records only.
+# The domain, LAN, router, ingress, aliases and addresses live in ~/.config/system/inventory.local.yaml,
+# merged over this file; inventory.local.example.yaml shows its shape.
 # After editing, run `flow apply server:ssh-config`.
 
 network:
-  domain: malik.haus
-  lan: 192.168.68.0/24
-  router: 192.168.68.1
   podCidr: 10.42.0.0/16
-  # The home cluster's Traefik load balancer; cluster apps and the aliases below route through it.
-  ingress: 192.168.68.245
-  # Extra <name>.<domain> records in Pi-hole: `ingress`, or a name from `servers` for its address.
-  # Tailnet clients resolve them too, through split DNS. Apply with `flow apply pihole:records`.
-  aliases:
-    sims: ingress
   dns:
     provider: pihole
     server: devbox
@@ -59,7 +52,6 @@ servers:
   devbox:
     aliases: [server01]
     kind: server
-    address: 192.168.68.137
     user: jahvon
     k8sNode: devbox
     desktop:
@@ -70,14 +62,11 @@ servers:
     claudeBypass: [agent-framework, flow, mochi, journal]
   workbox:
     kind: server
-    address: 192.168.68.136
     user: jahvon
     k8sNode: workbox
     workspaces: [system]
   nas:
     kind: appliance
-    address: 192.168.68.135
     notes: Synology NFS backing cluster storage
   hubitat:
     kind: appliance
-    address: 192.168.68.109

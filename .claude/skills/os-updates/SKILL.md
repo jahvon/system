@@ -65,7 +65,7 @@ Workloads drained off workbox stay on devbox until something reschedules them.
 
 - `flow check server:updates <server>` reports `[OK]`.
 - `kubectl get nodes` shows both Ready and schedulable, and every pod is Running.
-- Pi-hole answers: `dig @192.168.68.137 example.com +short`.
+- Pi-hole answers: `dig @devbox example.com +short`.
 - After a devbox reboot, `flow show server:claude devbox` exits 0.
 
 ## The Mac

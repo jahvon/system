@@ -8,6 +8,8 @@ if [ -f "$INVENTORY_LOCAL" ]; then
     mkdir -p "$(dirname "$merged")"
     yq eval-all '. as $item ireduce ({}; . *+ $item)' "$INVENTORY" "$INVENTORY_LOCAL" > "$merged"
     INVENTORY="$merged"
+else
+    echo "note: no $INVENTORY_LOCAL, so the domain and addresses are unset (see inventory.local.example.yaml)" >&2
 fi
 OP_SSH_ITEM="homelab ssh"
 OP_ACCOUNT="my.1password.com"

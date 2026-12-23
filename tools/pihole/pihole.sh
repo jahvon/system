@@ -44,9 +44,10 @@ apply() {
     echo "[DONE] Pi-hole applied on $server"
 }
 
-# Prints the records the registry wants: one per server, like devbox.malik.haus, and one per alias.
+# Prints the records the registry wants: one per server, like devbox.<domain>, and one per alias.
 wanted_records() {
-    domain=$(yq -r '.network.domain' "$INVENTORY")
+    domain=$(yq -r '.network.domain // ""' "$INVENTORY")
+    [ -n "$domain" ] || { echo "network.domain is unset: add it to $INVENTORY_LOCAL" >&2; return 2; }
     for name in $(yq -r '.servers | to_entries | .[] | select(.value.kind == "server") | .key' "$INVENTORY"); do
         echo "$(reg_get "$name" .address) $name.$domain"
     done
