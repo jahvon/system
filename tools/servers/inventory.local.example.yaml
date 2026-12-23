@@ -1,0 +1,21 @@
+# Copy to ~/.config/system/inventory.local.yaml on each machine and fill in real values.
+# Merged over inventory.yaml; lists are appended.
+network:
+  domain: example.internal
+  lan: 192.0.2.0/24
+  router: 192.0.2.1
+  # The home cluster's ingress load balancer; cluster apps and `ingress` aliases route through it.
+  ingress: 192.0.2.10
+  # Extra <name>.<domain> records in Pi-hole: `ingress`, or a name from `servers` for its address.
+  # Tailnet clients resolve them too, through split DNS. Apply with `flow apply pihole:records`.
+  aliases:
+    sims: ingress
+servers:
+  devbox:
+    address: 192.0.2.20
+  workbox:
+    address: 192.0.2.21
+  nas:
+    address: 192.0.2.30
+  hubitat:
+    address: 192.0.2.31

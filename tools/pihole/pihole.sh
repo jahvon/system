@@ -44,13 +44,31 @@ apply() {
     echo "[DONE] Pi-hole applied on $server"
 }
 
-# Adds an A record in Pi-hole for each server, like devbox.malik.haus. Leaves other records alone.
+# Prints the records the registry wants: one per server, like devbox.<domain>, and one per alias.
+wanted_records() {
+    domain=$(yq -r '.network.domain // ""' "$INVENTORY")
+    [ -n "$domain" ] || { echo "network.domain is unset: add it to $INVENTORY_LOCAL" >&2; return 2; }
+    for name in $(yq -r '.servers | to_entries | .[] | select(.value.kind == "server") | .key' "$INVENTORY"); do
+        echo "$(reg_get "$name" .address) $name.$domain"
+    done
+    yq -r '.network.aliases // {} | to_entries | .[] | .key + " " + .value' "$INVENTORY" | while read -r alias target; do
+        if [ "$target" = ingress ]; then
+            ip=$(yq -r '.network.ingress // ""' "$INVENTORY")
+        else
+            host=$(reg_resolve "$target") || return 2
+            ip=$(reg_get "$host" .address)
+        fi
+        [ -n "$ip" ] || { echo "alias $alias: no address for '$target'" >&2; return 2; }
+        echo "$ip $alias.$domain"
+    done
+}
+
+# Adds each wanted record to Pi-hole. Leaves other records alone.
 records() {
-    domain=$(yq -r '.network.domain' "$INVENTORY")
+    wanted=$(wanted_records) || return $?
     current=$(ssh "$server" 'docker exec pihole pihole-FTL --config dns.hosts' | tr -d '[]' | tr ',' '\n' | sed 's/^ *//; s/ *$//' | grep -v '^$')
     changed=false
-    for name in $(yq -r '.servers | to_entries | .[] | select(.value.kind == "server") | .key' "$INVENTORY"); do
-        record="$(reg_get "$name" .address) $name.$domain"
+    while IFS= read -r record; do
         if printf '%s\n' "$current" | grep -qxF "$record"; then
             echo "[OK] $record"
         else
@@ -58,7 +76,9 @@ records() {
             changed=true
             echo "[ADD] $record"
         fi
-    done
+    done <<EOF
+$wanted
+EOF
     [ "$changed" = true ] || return 0
     json=$(printf '%s\n' "$current" | jq -R . | jq -sc .)
     ssh "$server" "docker exec pihole pihole-FTL --config dns.hosts '$json'" >/dev/null
