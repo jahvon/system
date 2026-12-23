@@ -44,6 +44,10 @@ workspaces:
   journal:
     git: git@github.com:jahvon/journal.git
     ref: main
+  simulations:
+    git: git@github.com:jahvon/simulations.git
+    ref: main
+    checkout: ~/workspaces/github.com/jahvon/simulations
 
 servers:
   devbox:
@@ -55,7 +59,7 @@ servers:
     desktop:
       protocol: rdp
       port: 3389
-    workspaces: [system, agent-framework, kube, flow, mochi, journal]
+    workspaces: [system, agent-framework, kube, flow, mochi, journal, simulations]
     # Also get a <ws>-bypass Remote Control server (bypassPermissions); every server runs auto mode.
     claudeBypass: [agent-framework, flow, mochi, journal]
   workbox:
